@@ -1,0 +1,1457 @@
+/**
+ * app.js — Main UI controller for PaceFlow v0.4
+ * Reference Bento Neo-Brutalist UI + On-Open Motivational Quote + Custom To-Do + Running.
+ */
+
+import { store, toDateKey, addDays, parseDateKey } from './store.js';
+import {
+  calculateStreaks,
+  computeMetrics,
+  displayDistance,
+  displayElevation,
+  displaySpeed,
+  formatDuration,
+  formatPace,
+  formatReadableDate,
+  getAllTimeSummary,
+  getShortWeekday,
+  getWeeklySummary,
+  parseDurationToMinutes,
+  toKm,
+  toMeters
+} from './running.js';
+import {
+  getAllTimeTaskSummary,
+  getCompletionStats,
+  getEndOfDayVerdict,
+  getTaskTrend
+} from './tasks.js';
+import { getQuoteOfTheDay, getRandomQuote } from './quotes.js';
+import {
+  calculateAge,
+  calculateBMI,
+  displayWeight,
+  formatHeight,
+  getInitials,
+  getWeightHistory,
+  getWeightStats,
+  toKg,
+  weightUnitLabel
+} from './profile.js';
+import {
+  renderDistanceChart,
+  renderSpeedChart,
+  renderTaskCompletionChart,
+  renderWeightChart
+} from './charts.js';
+
+let selectedDateKey = toDateKey();
+let activeTab = 'today';
+let historyFilter = 'all';
+let taskFilter = 'all';
+let heatmapMode = 'tasks';
+let isEditingForm = false;
+let isEditingProfile = false;
+let isEditingJournal = false;
+let selectedJournalMood = '';
+let journalSearchQuery = '';
+let speedManuallyEdited = false;
+let currentQuote = getRandomQuote();
+
+const el = (id) => document.getElementById(id);
+
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+function showToast(msg) {
+  const toast = el('toast');
+  toast.textContent = msg;
+  toast.classList.remove('hidden');
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => toast.classList.add('hidden'), 2400);
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  el('themeIconSun').style.display = theme === 'dark' ? 'block' : 'none';
+  el('themeIconMoon').style.display = theme === 'light' ? 'block' : 'none';
+}
+
+function updateUnitLabels(unit) {
+  const distUnit = unit === 'mi' ? 'mi' : 'km';
+  const speedUnit = unit === 'mi' ? 'mph' : 'km/h';
+  const elevUnit = unit === 'mi' ? 'ft' : 'm';
+  const paceUnit = unit === 'mi' ? 'min/mi' : 'min/km';
+  const wUnit = weightUnitLabel(unit);
+
+  document.querySelectorAll('.dist-unit').forEach((n) => (n.textContent = ` ${distUnit}`));
+  document.querySelectorAll('.speed-unit').forEach((n) => (n.textContent = speedUnit));
+  document.querySelectorAll('.elev-unit').forEach((n) => (n.textContent = elevUnit));
+  document.querySelectorAll('.pace-unit').forEach((n) => (n.textContent = paceUnit));
+  document.querySelectorAll('.weight-unit').forEach((n) => (n.textContent = wUnit));
+}
+
+// ==========================================
+// MOTIVATIONAL QUOTE FEATURE
+// ==========================================
+
+function renderQuoteUI(quote) {
+  currentQuote = quote;
+  el('bannerQuoteText').textContent = `“${quote.text}”`;
+  el('bannerQuoteAuthor').textContent = `— ${quote.author}`;
+
+  el('quoteModalTag').textContent = (quote.tag || 'Daily Boost').toUpperCase();
+  el('quoteModalDate').textContent = new Date().toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric'
+  });
+  el('quoteModalText').textContent = `“${quote.text}”`;
+  el('quoteModalAuthor').textContent = `— ${quote.author}`;
+}
+
+function openQuoteModal(useFreshRandom = false) {
+  if (useFreshRandom) {
+    renderQuoteUI(getRandomQuote(currentQuote?.text));
+  } else {
+    renderQuoteUI(currentQuote);
+  }
+  el('quoteModal').classList.remove('hidden');
+}
+
+function closeQuoteModal() {
+  el('quoteModal').classList.add('hidden');
+}
+
+// ==========================================
+// NAVIGATION & DATE STATE
+// ==========================================
+
+function setSelectedDate(dateKey) {
+  selectedDateKey = dateKey;
+  isEditingForm = false;
+  isEditingJournal = false;
+  store.syncRecurringForDate(selectedDateKey);
+  renderAll();
+}
+
+function renderHeaderProfile() {
+  const prof = store.getProfile();
+  const displayName = prof.name?.trim() || 'PaceFlow';
+  el('headerUserName').textContent = displayName;
+  el('headerAvatarMark').textContent = getInitials(displayName);
+}
+
+function switchTab(tab) {
+  activeTab = tab;
+  if (tab !== 'profile') isEditingProfile = false;
+  if (tab !== 'journal') isEditingJournal = false;
+  document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
+  el(`view-${tab}`).classList.add('active');
+
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tab);
+  });
+
+  if (tab === 'today') renderTodayView();
+  if (tab === 'tasks') renderTasksView();
+  if (tab === 'journal') renderJournalView();
+  if (tab === 'progress') renderProgressView();
+  if (tab === 'history') renderHistoryView();
+  if (tab === 'profile') renderProfileView();
+}
+
+function renderAll() {
+  renderHeaderProfile();
+  renderTodayView();
+  if (activeTab === 'tasks') renderTasksView();
+  if (activeTab === 'journal') renderJournalView();
+  if (activeTab === 'progress') renderProgressView();
+  if (activeTab === 'history') renderHistoryView();
+  if (activeTab === 'profile') renderProfileView();
+}
+
+// ==========================================
+// TODAY VIEW
+// ==========================================
+
+function renderKPIs() {
+  const settings = store.getSettings();
+  const logs = store.getAllLogs();
+  const unit = settings.unit;
+
+  const taskStats = getCompletionStats(store.getTasks(selectedDateKey));
+  const { currentStreak, bestStreak } = calculateStreaks(logs, settings.weeklyRestAllowance);
+  const week = getWeeklySummary(logs);
+  const all = getAllTimeSummary(logs);
+
+  el('kpiTaskPercent').textContent = `${taskStats.percent}%`;
+  el('kpiTaskMeta').textContent =
+    taskStats.total > 0
+      ? `${taskStats.completed} of ${taskStats.total} done`
+      : 'No tasks added yet';
+
+  el('kpiCurrentStreak').textContent = currentStreak;
+  el('kpiBestStreak').textContent = bestStreak;
+  el('kpiWeekRuns').textContent = week.ranDays;
+  el('kpiWeekTarget').textContent = ` / ${settings.weeklyRunTarget}`;
+  el('kpiWeekRestMeta').textContent = `${week.restDays} of ${settings.weeklyRestAllowance} rest day${settings.weeklyRestAllowance === 1 ? '' : 's'} used`;
+
+  const wkDist = displayDistance(week.distanceKm, unit) || 0;
+  el('kpiWeekDist').textContent = wkDist.toFixed(1);
+
+  const wkElev = displayElevation(week.elevationM, unit) || 0;
+  el('kpiWeekElev').textContent = `${wkElev} ${unit === 'mi' ? 'ft' : 'm'} elevation`;
+
+  const totalDist = displayDistance(all.totalDistanceKm, unit) || 0;
+  el('kpiTotalSummaryChip').textContent = `${all.totalRuns} run${all.totalRuns === 1 ? '' : 's'}`;
+  el('kpiAllTimeDistMeta').textContent = `${totalDist.toFixed(1)} ${unit} total`;
+}
+
+function renderWeekStrip() {
+  const strip = el('weekStrip');
+  const today = toDateKey();
+  const logs = store.getAllLogs();
+
+  let html = '';
+  for (let i = -6; i <= 0; i++) {
+    const key = addDays(today, i);
+    const runStatus = logs[key]?.run?.status || '';
+    const tasks = logs[key]?.tasks || [];
+    const tStats = getCompletionStats(tasks);
+    const d = parseDateKey(key);
+    const classes = [
+      'week-day',
+      runStatus ? `status-${runStatus}` : '',
+      key === selectedDateKey ? 'selected' : ''
+    ].filter(Boolean).join(' ');
+
+    html += `
+      <button class="${classes}" type="button" data-date="${key}">
+        <span class="week-day-name">${getShortWeekday(key)}</span>
+        <span class="week-day-num">${d.getDate()}</span>
+        <div class="week-day-indicators">
+          <span class="week-day-dot" title="Run status"></span>
+          ${tStats.total > 0 ? `<span class="week-day-pct">${tStats.percent}%</span>` : ''}
+        </div>
+      </button>
+    `;
+  }
+  strip.innerHTML = html;
+
+  strip.querySelectorAll('.week-day').forEach((btn) => {
+    btn.addEventListener('click', () => setSelectedDate(btn.dataset.date));
+  });
+}
+
+function buildTaskItemHtml(task) {
+  const prioClass = `prio-${task.priority || 'normal'}`;
+  return `
+    <div class="task-item ${task.done ? 'is-done' : ''}" data-task-id="${task.id}">
+      <button type="button" class="task-check" aria-label="${task.done ? 'Mark incomplete' : 'Mark complete'}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+      </button>
+      <div class="task-body">
+        <span class="task-title">${escapeHtml(task.title)}</span>
+        <div class="task-tags">
+          ${task.category ? `<span class="task-tag">${escapeHtml(task.category)}</span>` : ''}
+          ${task.priority && task.priority !== 'normal' ? `<span class="task-tag ${prioClass}">${task.priority}</span>` : ''}
+          ${task.recurringId ? `<span class="task-tag tag-daily">daily</span>` : ''}
+        </div>
+      </div>
+      <button type="button" class="task-del-btn" aria-label="Delete task" title="Delete task">&times;</button>
+    </div>
+  `;
+}
+
+function bindTaskListEvents(container) {
+  container.querySelectorAll('.task-check').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.closest('.task-item').dataset.taskId;
+      store.toggleTask(selectedDateKey, id);
+    });
+  });
+
+  container.querySelectorAll('.task-del-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.closest('.task-item').dataset.taskId;
+      store.deleteTask(selectedDateKey, id);
+      showToast('Task removed.');
+    });
+  });
+}
+
+function renderTodayTaskPreview() {
+  const tasks = store.getTasks(selectedDateKey);
+  const stats = getCompletionStats(tasks);
+
+  el('todayTaskPctBadge').textContent = `${stats.percent}%`;
+  el('todayTaskPctBadge').classList.toggle('is-perfect', stats.total > 0 && stats.percent === 100);
+  el('todayTaskProgressFill').style.width = `${stats.percent}%`;
+  el('todayTaskCountLabel').textContent =
+    stats.total > 0
+      ? `${stats.completed} / ${stats.total} completed`
+      : 'No tasks yet — add one above';
+
+  const list = el('todayTaskList');
+  if (tasks.length === 0) {
+    list.innerHTML = `<div class="empty-state-compact">Your custom to-do list for ${formatReadableDate(selectedDateKey)} is clear.</div>`;
+    return;
+  }
+
+  const sorted = [...tasks].sort((a, b) => Number(a.done) - Number(b.done));
+  list.innerHTML = sorted.map(buildTaskItemHtml).join('');
+  bindTaskListEvents(list);
+}
+
+// --- Running Module UI ---
+
+function populateForm(run) {
+  const unit = store.getSettings().unit;
+  speedManuallyEdited = false;
+
+  if (run && run.status === 'ran') {
+    const dist = displayDistance(run.distanceKm, unit);
+    const spd = displaySpeed(run.speedKmh, unit);
+    const elev = displayElevation(run.elevationM, unit);
+
+    el('inputDistance').value = dist !== null ? dist.toFixed(2).replace(/\.00$/, '') : '';
+    el('inputDuration').value = run.durationMins ? formatDuration(run.durationMins) : '';
+    el('inputSpeed').value = spd !== null ? spd.toFixed(1) : '';
+    el('inputElevation').value = elev !== null ? elev : '';
+    el('inputRunType').value = run.runType || 'Easy';
+    el('inputNotes').value = run.notes || '';
+  } else {
+    el('inputDistance').value = '';
+    el('inputDuration').value = '';
+    el('inputSpeed').value = '';
+    el('inputElevation').value = '';
+    el('inputRunType').value = 'Easy';
+    el('inputNotes').value = '';
+  }
+  updateLiveMetrics();
+}
+
+function updateLiveMetrics() {
+  const unit = store.getSettings().unit;
+  const distInput = parseFloat(el('inputDistance').value);
+  const durInput = parseDurationToMinutes(el('inputDuration').value);
+  const spdInput = parseFloat(el('inputSpeed').value);
+
+  const distKm = Number.isFinite(distInput) && distInput > 0 ? toKm(distInput, unit) : null;
+  const spdKmh =
+    speedManuallyEdited && Number.isFinite(spdInput) && spdInput > 0
+      ? unit === 'mi'
+        ? spdInput * 1.60934
+        : spdInput
+      : null;
+
+  const metrics = computeMetrics({
+    distanceKm: distKm,
+    durationMins: durInput,
+    speedKmh: spdKmh
+  });
+
+  if (!speedManuallyEdited && metrics.speedKmh) {
+    const shown = displaySpeed(metrics.speedKmh, unit);
+    el('inputSpeed').value = shown ? shown.toFixed(1) : '';
+  }
+
+  const paceShown =
+    metrics.paceMinPerKm
+      ? unit === 'mi'
+        ? metrics.paceMinPerKm * 1.60934
+        : metrics.paceMinPerKm
+      : null;
+  const speedShown = metrics.speedKmh ? displaySpeed(metrics.speedKmh, unit) : null;
+
+  el('livePace').textContent = paceShown ? formatPace(paceShown) : '—';
+  el('liveSpeed').textContent = speedShown ? speedShown.toFixed(1) : '—';
+}
+
+function renderSelectedDay() {
+  const unit = store.getSettings().unit;
+  const run = store.getRunLog(selectedDateKey);
+  const status = run?.status || null;
+
+  el('selectedDateHeading').textContent = formatReadableDate(selectedDateKey);
+  el('selectedDateSub').textContent = parseDateKey(selectedDateKey).toLocaleDateString('en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  });
+  el('datePicker').value = selectedDateKey;
+
+  el('runStatusMiniLabel').textContent =
+    status === 'ran' ? 'Completed' : status === 'rest' ? 'Rest Day' : status === 'missed' ? 'No Run' : 'Pending';
+
+  el('btnStatusRan').classList.toggle('active', status === 'ran');
+  el('btnStatusRest').classList.toggle('active', status === 'rest');
+  el('btnStatusMissed').classList.toggle('active', status === 'missed');
+
+  const summary = el('dayRunSummary');
+  const restNote = el('dayRestNote');
+  const missedNote = el('dayMissedNote');
+  const form = el('runForm');
+  const loggedActions = el('loggedActions');
+
+  summary.classList.add('hidden');
+  restNote.classList.add('hidden');
+  missedNote.classList.add('hidden');
+  form.classList.add('hidden');
+  loggedActions.classList.add('hidden');
+
+  if (isEditingForm) {
+    form.classList.remove('hidden');
+    el('clearDayBtn').classList.toggle('hidden', !run);
+    return;
+  }
+
+  if (status === 'ran') {
+    const dist = displayDistance(run.distanceKm, unit);
+    const spd = displaySpeed(run.speedKmh, unit);
+    const elev = displayElevation(run.elevationM, unit);
+    const pace =
+      run.paceMinPerKm
+        ? unit === 'mi'
+          ? run.paceMinPerKm * 1.60934
+          : run.paceMinPerKm
+        : null;
+
+    el('sumDist').textContent = dist !== null ? `${dist.toFixed(2)} ${unit}` : '—';
+    el('sumDur').textContent = run.durationMins ? formatDuration(run.durationMins) : '—';
+    el('sumSpeed').textContent = spd !== null ? `${spd.toFixed(1)} ${unit === 'mi' ? 'mph' : 'km/h'}` : '—';
+    el('sumPace').textContent = pace !== null ? `${formatPace(pace)} /${unit}` : '—';
+    el('sumElev').textContent = elev !== null ? `${elev} ${unit === 'mi' ? 'ft' : 'm'}` : '—';
+    el('sumType').textContent = run.runType || 'Run';
+
+    const notesEl = el('sumNotes');
+    if (run.notes) {
+      notesEl.textContent = run.notes;
+      notesEl.classList.remove('hidden');
+    } else {
+      notesEl.classList.add('hidden');
+    }
+
+    summary.classList.remove('hidden');
+    loggedActions.classList.remove('hidden');
+    el('editRunBtn').classList.remove('hidden');
+  } else if (status === 'rest') {
+    restNote.classList.remove('hidden');
+    loggedActions.classList.remove('hidden');
+    el('editRunBtn').classList.add('hidden');
+  } else if (status === 'missed') {
+    missedNote.classList.remove('hidden');
+    loggedActions.classList.remove('hidden');
+    el('editRunBtn').classList.add('hidden');
+  }
+}
+
+function countWords(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+function renderTodayJournalPreview() {
+  const journal = store.getJournal(selectedDateKey);
+  const moodBadge = el('todayJournalMoodBadge');
+  const body = el('todayJournalPreviewBody');
+
+  if (journal && journal.mood) {
+    moodBadge.textContent = journal.mood;
+    moodBadge.classList.remove('hidden');
+  } else {
+    moodBadge.classList.add('hidden');
+  }
+
+  if (!journal) {
+    body.innerHTML = `
+      <div class="journal-preview-empty">
+        <span>No diary entry for ${formatReadableDate(selectedDateKey)} yet.</span>
+        <button type="button" class="btn-yellow" id="quickWriteJournalBtn">Name &amp; Log Day</button>
+      </div>
+    `;
+    el('quickWriteJournalBtn').addEventListener('click', () => switchTab('journal'));
+    return;
+  }
+
+  const title = journal.dayName || 'Untitled Day';
+  const snippet = journal.content || 'Day named — tap Open Diary to write what happened.';
+  body.innerHTML = `
+    <div class="journal-preview-title">${escapeHtml(title)}</div>
+    <p class="journal-preview-snippet">${escapeHtml(snippet)}</p>
+  `;
+}
+
+function renderTodayView() {
+  renderKPIs();
+  renderWeekStrip();
+  renderTodayTaskPreview();
+  renderTodayJournalPreview();
+  renderSelectedDay();
+}
+
+// ==========================================
+// DIGITAL JOURNAL VIEW
+// ==========================================
+
+function updateJournalWordCount() {
+  const words = countWords(el('journalContentInput').value);
+  el('journalWordCount').textContent = `${words} ${words === 1 ? 'word' : 'words'}`;
+}
+
+function syncMoodPillsUI() {
+  document.querySelectorAll('#journalMoodPills .mood-pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mood === selectedJournalMood);
+  });
+}
+
+function getAllJournalEntries() {
+  const logs = store.getAllLogs();
+  return Object.keys(logs)
+    .filter((k) => Boolean(logs[k]?.journal))
+    .sort()
+    .reverse()
+    .map((dateKey) => ({ dateKey, ...logs[dateKey].journal }));
+}
+
+function renderJournalView() {
+  const journal = store.getJournal(selectedDateKey);
+  const allEntries = getAllJournalEntries();
+  const readable = formatReadableDate(selectedDateKey);
+  const fullDate = parseDateKey(selectedDateKey).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric'
+  });
+
+  el('journalHeroDateShort').textContent = readable;
+  el('journalHeroMoodLabel').textContent = journal?.mood ? `Vibe: ${journal.mood}` : 'No mood set';
+  el('journalTotalEntriesChip').textContent = `${allEntries.length} ${allEntries.length === 1 ? 'entry' : 'entries'}`;
+  el('journalHeroFullDate').textContent = fullDate;
+
+  const heroDayName = el('journalHeroDayName');
+  if (journal?.dayName) {
+    heroDayName.textContent = journal.dayName;
+    heroDayName.classList.remove('is-untitled');
+  } else {
+    heroDayName.textContent = 'Untitled Day';
+    heroDayName.classList.add('is-untitled');
+  }
+
+  el('journalCardTitle').textContent = `${readable}'s Diary`;
+
+  const showForm = !journal || isEditingJournal;
+  el('journalReadView').classList.toggle('hidden', showForm);
+  el('journalForm').classList.toggle('hidden', !showForm);
+  el('editJournalBtn').classList.toggle('hidden', showForm);
+
+  if (!showForm && journal) {
+    const readMood = el('journalReadMood');
+    if (journal.mood) {
+      readMood.textContent = journal.mood;
+      readMood.classList.remove('hidden');
+    } else {
+      readMood.classList.add('hidden');
+    }
+    const words = countWords(journal.content);
+    el('journalReadWords').textContent = `${words} ${words === 1 ? 'word' : 'words'}`;
+    el('journalReadDayName').textContent = journal.dayName || 'Untitled Day';
+    el('journalReadContent').textContent = journal.content || 'No diary notes written yet.';
+  } else {
+    el('journalDayNameInput').value = journal?.dayName || '';
+    el('journalContentInput').value = journal?.content || '';
+    selectedJournalMood = journal?.mood || '';
+    syncMoodPillsUI();
+    updateJournalWordCount();
+    el('cancelJournalBtn').classList.toggle('hidden', !journal);
+    el('clearJournalBtn').classList.toggle('hidden', !journal);
+  }
+
+  renderJournalArchive(allEntries);
+}
+
+function renderJournalArchive(allEntries = getAllJournalEntries()) {
+  const q = journalSearchQuery.trim().toLowerCase();
+  const filtered = q
+    ? allEntries.filter((e) => {
+        const hay = `${e.dayName || ''} ${e.mood || ''} ${e.content || ''} ${e.dateKey}`.toLowerCase();
+        return hay.includes(q);
+      })
+    : allEntries;
+
+  el('journalArchiveCount').textContent = `${filtered.length} saved`;
+  const list = el('journalArchiveList');
+
+  if (filtered.length === 0) {
+    list.innerHTML = `<div class="empty-state-compact">${
+      q ? 'No journal chapters match your search.' : 'Your past named days and diary entries will appear here.'
+    }</div>`;
+    return;
+  }
+
+  list.innerHTML = filtered
+    .map((entry) => {
+      const dateStr = parseDateKey(entry.dateKey).toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric'
+      });
+      const title = entry.dayName || 'Untitled Day';
+      const preview = (entry.content || '').slice(0, 110) + ((entry.content || '').length > 110 ? '...' : '');
+      return `
+        <div class="history-item" data-journal-date="${entry.dateKey}">
+          <div class="history-main">
+            <span class="history-date">${escapeHtml(title)}</span>
+            <span class="history-metrics">${dateStr}</span>
+            ${preview ? `<span class="history-notes">${escapeHtml(preview)}</span>` : ''}
+          </div>
+          <div class="history-badges">
+            ${entry.mood ? `<span class="history-badge badge-journal">${escapeHtml(entry.mood)}</span>` : ''}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  list.querySelectorAll('.history-item').forEach((item) => {
+    item.addEventListener('click', () => {
+      setSelectedDate(item.dataset.journalDate);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+}
+
+// ==========================================
+// TASKS VIEW
+// ==========================================
+
+function renderTasksView() {
+  const tasks = store.getTasks(selectedDateKey);
+  const stats = getCompletionStats(tasks);
+  const verdict = getEndOfDayVerdict(stats);
+  const readable = formatReadableDate(selectedDateKey);
+
+  el('tasksDateHeading').textContent = `${readable} · ${selectedDateKey}`;
+  el('tasksListDateLabel').textContent = readable;
+  el('eodPercent').textContent = `${stats.percent}%`;
+  el('eodFraction').textContent = `${stats.completed} / ${stats.total} tasks`;
+  el('eodProgressFill').style.width = `${stats.percent}%`;
+  el('eodVerdictBadge').textContent = verdict.label.toUpperCase();
+  el('eodVerdictMsg').textContent = verdict.message;
+
+  const accentBlock = el('eodAccentBlock');
+  accentBlock.style.background =
+    stats.total > 0 && stats.percent === 100 ? 'var(--lime)' : 'var(--yellow)';
+
+  const filtered = tasks
+    .filter((t) => {
+      if (taskFilter === 'pending') return !t.done;
+      if (taskFilter === 'done') return t.done;
+      return true;
+    })
+    .sort((a, b) => Number(a.done) - Number(b.done));
+
+  const list = el('fullTaskList');
+  if (filtered.length === 0) {
+    list.innerHTML = `<div class="empty-state">No ${taskFilter === 'all' ? '' : taskFilter + ' '}tasks for ${readable}. Add a custom task above!</div>`;
+  } else {
+    list.innerHTML = filtered.map(buildTaskItemHtml).join('');
+    bindTaskListEvents(list);
+  }
+
+  renderRecurringTemplates();
+}
+
+function renderRecurringTemplates() {
+  const recurring = store.getRecurringTasks();
+  el('recurringCountBadge').textContent = `${recurring.length} daily`;
+  const container = el('recurringTaskList');
+
+  if (recurring.length === 0) {
+    container.innerHTML = `<div class="empty-state-compact">Check "Repeat daily" when adding a task to auto-populate it every morning.</div>`;
+    return;
+  }
+
+  container.innerHTML = recurring
+    .map(
+      (r) => `
+      <div class="recurring-item" data-rec-id="${r.id}">
+        <div class="recurring-main">
+          <strong>${escapeHtml(r.title)}</strong>
+          <span class="task-tag">${escapeHtml(r.category || 'General')}</span>
+        </div>
+        <button type="button" class="task-del-btn rec-del-btn" aria-label="Remove daily template">&times;</button>
+      </div>
+    `
+    )
+    .join('');
+
+  container.querySelectorAll('.rec-del-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.closest('.recurring-item').dataset.recId;
+      store.deleteRecurringTask(id);
+      showToast('Daily template removed.');
+    });
+  });
+}
+
+// ==========================================
+// PROGRESS VIEW
+// ==========================================
+
+function renderProgressView() {
+  const settings = store.getSettings();
+  const unit = settings.unit;
+  const logs = store.getAllLogs();
+  const allRuns = getAllTimeSummary(logs);
+  const allTasks = getAllTimeTaskSummary(logs);
+  const taskTrend = getTaskTrend(logs, 14);
+
+  el('statAvgTaskPct').textContent = `${allTasks.avgPercent}%`;
+  el('statPerfectDays').textContent = `${allTasks.perfectDays}`;
+
+  const longest = displayDistance(allRuns.longestRunKm, unit);
+  el('statLongestRun').textContent = longest > 0 ? `${longest.toFixed(2)} ${unit}` : '—';
+
+  const avgSpeed = displaySpeed(allRuns.avgSpeedKmh, unit);
+  el('statAvgSpeed').textContent = avgSpeed > 0 ? `${avgSpeed.toFixed(1)} ${unit === 'mi' ? 'mph' : 'km/h'}` : '—';
+
+  const prof = store.getProfile();
+  const weightHistory = getWeightHistory(logs);
+  renderWeightChart(el('progressWeightChart'), weightHistory, prof.goalWeightKg, unit);
+  renderTaskCompletionChart(el('taskCompletionChart'), taskTrend);
+  renderDistanceChart(el('distanceChart'), allRuns.recentRuns, unit);
+  renderSpeedChart(el('speedChart'), allRuns.recentRuns, unit);
+  renderHeatmap();
+}
+
+function renderHeatmap() {
+  const grid = el('heatmapGrid');
+  const legend = el('heatmapLegend');
+  const logs = store.getAllLogs();
+  const today = toDateKey();
+  const unit = store.getSettings().unit;
+
+  if (heatmapMode === 'tasks') {
+    legend.innerHTML = `
+      <span class="legend-item"><i class="dot task-100"></i>100%</span>
+      <span class="legend-item"><i class="dot task-high"></i>70%+</span>
+      <span class="legend-item"><i class="dot task-mid"></i>1–69%</span>
+      <span class="legend-item"><i class="dot missed"></i>0%</span>
+    `;
+  } else {
+    legend.innerHTML = `
+      <span class="legend-item"><i class="dot ran"></i>Ran</span>
+      <span class="legend-item"><i class="dot rest"></i>Rest</span>
+      <span class="legend-item"><i class="dot missed"></i>Missed</span>
+    `;
+  }
+
+  let html = '';
+  for (let i = 29; i >= 0; i--) {
+    const key = addDays(today, -i);
+    const d = parseDateKey(key);
+    let cls = 'heat-cell';
+    let title = `${key}: No log`;
+
+    if (heatmapMode === 'tasks') {
+      const tasks = logs[key]?.tasks || [];
+      if (tasks.length > 0) {
+        const s = getCompletionStats(tasks);
+        title = `${key}: ${s.completed}/${s.total} tasks (${s.percent}%)`;
+        if (s.percent === 100) cls += ' status-task-100';
+        else if (s.percent >= 70) cls += ' status-task-high';
+        else if (s.percent > 0) cls += ' status-task-mid';
+        else cls += ' status-missed';
+      }
+    } else {
+      const run = logs[key]?.run || null;
+      if (run?.status === 'ran') {
+        const dist = Number(run.distanceKm || 0);
+        cls += ' status-ran';
+        if (dist >= 10) cls += ' intensity-3';
+        else if (dist >= 5) cls += ' intensity-2';
+        const shown = displayDistance(dist, unit);
+        title = `${key}: Ran${shown ? ` (${shown.toFixed(1)} ${unit})` : ''}`;
+      } else if (run?.status === 'rest') {
+        cls += ' status-rest';
+        title = `${key}: Rest Day`;
+      } else if (run?.status === 'missed') {
+        cls += ' status-missed';
+        title = `${key}: No Run`;
+      }
+    }
+
+    html += `<button type="button" class="${cls}" data-date="${key}" title="${title}">${d.getDate()}</button>`;
+  }
+
+  grid.innerHTML = html;
+  grid.querySelectorAll('.heat-cell').forEach((cell) => {
+    cell.addEventListener('click', () => {
+      setSelectedDate(cell.dataset.date);
+      switchTab(heatmapMode === 'tasks' ? 'tasks' : 'today');
+    });
+  });
+}
+
+// ==========================================
+// HISTORY VIEW
+// ==========================================
+
+function renderHistoryView() {
+  const list = el('historyList');
+  const unit = store.getSettings().unit;
+  const logs = store.getAllLogs();
+
+  const entries = Object.keys(logs)
+    .filter((k) => {
+      const day = logs[k];
+      const hasRun = Boolean(day?.run?.status);
+      const hasTasks = Array.isArray(day?.tasks) && day.tasks.length > 0;
+      const hasJournal = Boolean(day?.journal);
+      if (!hasRun && !hasTasks && !hasJournal) return false;
+      if (historyFilter === 'tasks') return hasTasks;
+      if (historyFilter === 'journal') return hasJournal;
+      if (historyFilter === 'ran') return day?.run?.status === 'ran';
+      if (historyFilter === 'rest') return day?.run?.status === 'rest';
+      return true;
+    })
+    .sort()
+    .reverse();
+
+  if (entries.length === 0) {
+    list.innerHTML = `<div class="empty-state">No entries yet for this filter. Add tasks, write a journal entry, or log a run!</div>`;
+    return;
+  }
+
+  list.innerHTML = entries
+    .map((key) => {
+      const day = logs[key];
+      const run = day.run;
+      const journal = day.journal;
+      const tasks = Array.isArray(day.tasks) ? day.tasks : [];
+      const tStats = getCompletionStats(tasks);
+
+      const dateStr = parseDateKey(key).toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric'
+      });
+
+      const lines = [];
+      if (journal) {
+        const jTitle = journal.dayName ? `“${journal.dayName}”` : 'Diary entry';
+        lines.push(`Journal: ${jTitle}${journal.mood ? ` · ${journal.mood}` : ''}`);
+      }
+      if (tStats.total > 0) {
+        lines.push(`Tasks: ${tStats.completed}/${tStats.total} done (${tStats.percent}%)`);
+      }
+
+      if (run?.status === 'ran') {
+        const parts = [];
+        if (run.distanceKm) parts.push(`${displayDistance(run.distanceKm, unit).toFixed(2)} ${unit}`);
+        if (run.durationMins) parts.push(formatDuration(run.durationMins));
+        if (run.speedKmh) parts.push(`${displaySpeed(run.speedKmh, unit).toFixed(1)} ${unit === 'mi' ? 'mph' : 'km/h'}`);
+        if (run.elevationM) parts.push(`+${displayElevation(run.elevationM, unit)} ${unit === 'mi' ? 'ft' : 'm'}`);
+        if (run.runType) parts.push(run.runType);
+        lines.push(`Run: ${parts.join(' · ') || 'Completed'}`);
+      } else if (run?.status === 'rest') {
+        lines.push('Run: Rest Day');
+      } else if (run?.status === 'missed') {
+        lines.push('Run: No Run');
+      }
+
+      const badges = [];
+      if (journal) {
+        badges.push(`<span class="history-badge badge-journal">Journal</span>`);
+      }
+      if (tStats.total > 0) {
+        badges.push(`<span class="history-badge badge-task">${tStats.percent}% tasks</span>`);
+      }
+      if (run?.status) {
+        const label = run.status === 'ran' ? 'Ran' : run.status === 'rest' ? 'Rest' : 'Missed';
+        badges.push(`<span class="history-badge badge-${run.status}">${label}</span>`);
+      }
+
+      const notePreview = journal?.content
+        ? journal.content.slice(0, 95) + (journal.content.length > 95 ? '...' : '')
+        : run?.notes || '';
+
+      return `
+        <div class="history-item" data-date="${key}">
+          <div class="history-main">
+            <span class="history-date">${dateStr}</span>
+            ${lines.map((l) => `<span class="history-metrics">${escapeHtml(l)}</span>`).join('')}
+            ${notePreview ? `<span class="history-notes">${escapeHtml(notePreview)}</span>` : ''}
+          </div>
+          <div class="history-badges">${badges.join('')}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  list.querySelectorAll('.history-item').forEach((item) => {
+    item.addEventListener('click', () => {
+      setSelectedDate(item.dataset.date);
+      switchTab(historyFilter === 'journal' ? 'journal' : 'today');
+    });
+  });
+}
+
+// ==========================================
+// EVENT BINDINGS
+// ==========================================
+
+// ==========================================
+// PROFILE VIEW & WEIGHT TRACKER
+// ==========================================
+
+function renderProfileView() {
+  const prof = store.getProfile();
+  const unit = store.getSettings().unit;
+  const wUnit = weightUnitLabel(unit);
+  const history = getWeightHistory(store.getAllLogs());
+  const stats = getWeightStats(history, prof.goalWeightKg);
+
+  const displayName = prof.name?.trim() || 'Set up your profile';
+  el('profileAvatarBox').textContent = getInitials(prof.name?.trim() || 'PF');
+  el('profileDisplayName').textContent = displayName;
+
+  const age = calculateAge(prof.dob);
+  const metaParts = [];
+  if (age !== null) metaParts.push(`${age} yrs`);
+  if (prof.heightCm) metaParts.push(formatHeight(prof.heightCm, unit));
+  if (prof.gender) metaParts.push(prof.gender);
+  if (prof.activityLevel) metaParts.push(prof.activityLevel);
+  el('profileMetaLine').textContent = metaParts.length > 0 ? metaParts.join(' · ') : 'Add your height, weight & DOB below';
+
+  const latestDisp = stats.latest ? displayWeight(stats.latest.weightKg, unit) : null;
+  el('profileCurrentWeightNum').textContent = latestDisp ? `${latestDisp.toFixed(1)} ${wUnit}` : '—';
+
+  const bmiInfo = stats.latest && prof.heightCm ? calculateBMI(stats.latest.weightKg, prof.heightCm) : null;
+  el('profileBmiChip').textContent = bmiInfo ? `BMI: ${bmiInfo.bmi} (${bmiInfo.category})` : 'BMI: —';
+
+  const goalDisp = prof.goalWeightKg ? displayWeight(prof.goalWeightKg, unit) : null;
+  el('profileGoalChip').textContent = goalDisp ? `Goal: ${goalDisp.toFixed(1)} ${wUnit}` : 'Goal: —';
+
+  if (stats.changeKg !== null && history.length > 1) {
+    const chDisp = displayWeight(Math.abs(stats.changeKg), unit) || 0;
+    const sign = stats.changeKg > 0 ? '+' : stats.changeKg < 0 ? '-' : '';
+    el('profileChangeChip').textContent = `Change: ${sign}${chDisp.toFixed(1)} ${wUnit}`;
+  } else {
+    el('profileChangeChip').textContent = 'Change: —';
+  }
+
+  el('weightEntryCountLabel').textContent = `${history.length} ${history.length === 1 ? 'entry' : 'entries'}`;
+  renderWeightChart(el('profileWeightChart'), history, prof.goalWeightKg, unit);
+
+  if (!el('weightDateInput').value) {
+    el('weightDateInput').value = toDateKey();
+  }
+
+  el('readProfName').textContent = prof.name?.trim() || 'Not set';
+  el('readProfDob').textContent = prof.dob
+    ? `${prof.dob}${age !== null ? ` (${age} yrs)` : ''}`
+    : 'Not set';
+  el('readProfHeight').textContent = prof.heightCm ? formatHeight(prof.heightCm, unit) : 'Not set';
+  el('readProfGoalWeight').textContent = goalDisp ? `${goalDisp.toFixed(1)} ${wUnit}` : 'Not set';
+  el('readProfGender').textContent = prof.gender || 'Not set';
+  el('readProfActivity').textContent = prof.activityLevel || 'Not set';
+  el('readProfGoal').textContent = prof.fitnessGoal || 'Not set';
+
+  el('profileDetailsReadView').classList.toggle('hidden', isEditingProfile);
+  el('profileDetailsForm').classList.toggle('hidden', !isEditingProfile);
+  el('editProfileBtn').textContent = isEditingProfile ? 'Cancel' : 'Edit Details';
+
+  if (isEditingProfile) {
+    el('profNameInput').value = prof.name || '';
+    el('profDobInput').value = prof.dob || '';
+    el('profHeightInput').value = prof.heightCm || '';
+    el('profGoalWeightInput').value = goalDisp ? goalDisp.toFixed(1) : '';
+    el('profGenderSelect').value = prof.gender || '';
+    el('profActivitySelect').value = prof.activityLevel || 'Active';
+    el('profGoalSelect').value = prof.fitnessGoal || 'Improve Endurance';
+  }
+
+  const list = el('weightHistoryList');
+  if (history.length === 0) {
+    list.innerHTML = `<div class="empty-state-compact">No weight entries logged yet. Add your first weigh-in above!</div>`;
+    return;
+  }
+
+  list.innerHTML = [...history]
+    .reverse()
+    .map((h) => {
+      const dStr = parseDateKey(h.dateKey).toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric'
+      });
+      const wDisp = displayWeight(h.weightKg, unit);
+      return `
+        <div class="history-item" data-weight-date="${h.dateKey}">
+          <div class="history-main">
+            <span class="history-date">${wDisp.toFixed(1)} ${wUnit}</span>
+            <span class="history-metrics">${dStr}${h.note ? ` · ${escapeHtml(h.note)}` : ''}</span>
+          </div>
+          <button type="button" class="task-del-btn weight-del-btn" aria-label="Delete weight entry">&times;</button>
+        </div>
+      `;
+    })
+    .join('');
+
+  list.querySelectorAll('.weight-del-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const dateKey = btn.closest('.history-item').dataset.weightDate;
+      store.deleteWeightLog(dateKey);
+      showToast('Weight entry deleted.');
+    });
+  });
+}
+
+function bindEvents() {
+  // Navigation tabs
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  el('headerProfileBtn').addEventListener('click', () => switchTab('profile'));
+  el('openTasksTabBtn').addEventListener('click', () => switchTab('tasks'));
+  el('openJournalTabBtn').addEventListener('click', () => switchTab('journal'));
+  el('progressOpenProfileBtn').addEventListener('click', () => switchTab('profile'));
+
+  // Digital Journal interactions
+  document.querySelectorAll('#journalMoodPills .mood-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedJournalMood = selectedJournalMood === btn.dataset.mood ? '' : btn.dataset.mood;
+      syncMoodPillsUI();
+    });
+  });
+
+  el('journalContentInput').addEventListener('input', updateJournalWordCount);
+
+  el('journalForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const dayName = el('journalDayNameInput').value.trim();
+    const content = el('journalContentInput').value.trim();
+    if (!dayName && !content && !selectedJournalMood) {
+      showToast('Give your day a name or write something first.');
+      return;
+    }
+    isEditingJournal = false;
+    store.setJournal(selectedDateKey, {
+      dayName,
+      mood: selectedJournalMood,
+      content
+    });
+    showToast('Journal entry saved!');
+  });
+
+  const startEditJournal = () => {
+    isEditingJournal = true;
+    renderJournalView();
+    el('journalDayNameInput').focus();
+  };
+  el('editJournalBtn').addEventListener('click', startEditJournal);
+  el('journalReadEditBtn').addEventListener('click', startEditJournal);
+
+  el('cancelJournalBtn').addEventListener('click', () => {
+    isEditingJournal = false;
+    renderJournalView();
+  });
+
+  const handleClearJournal = () => {
+    if (confirm('Delete this journal entry?')) {
+      isEditingJournal = false;
+      store.clearJournal(selectedDateKey);
+      showToast('Journal entry deleted.');
+    }
+  };
+  el('clearJournalBtn').addEventListener('click', handleClearJournal);
+  el('journalReadClearBtn').addEventListener('click', handleClearJournal);
+
+  el('journalSearchInput').addEventListener('input', (e) => {
+    journalSearchQuery = e.target.value;
+    renderJournalArchive();
+  });
+
+  // Profile Edit toggle & save
+  el('editProfileBtn').addEventListener('click', () => {
+    isEditingProfile = !isEditingProfile;
+    renderProfileView();
+    if (isEditingProfile) el('profNameInput').focus();
+  });
+
+  el('cancelEditProfileBtn').addEventListener('click', () => {
+    isEditingProfile = false;
+    renderProfileView();
+  });
+
+  el('profileDetailsForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const unit = store.getSettings().unit;
+    const hVal = parseFloat(el('profHeightInput').value);
+    const gVal = parseFloat(el('profGoalWeightInput').value);
+
+    isEditingProfile = false;
+    store.updateProfile({
+      name: el('profNameInput').value.trim(),
+      dob: el('profDobInput').value,
+      heightCm: Number.isFinite(hVal) && hVal > 0 ? hVal : null,
+      goalWeightKg: Number.isFinite(gVal) && gVal > 0 ? toKg(gVal, unit) : null,
+      gender: el('profGenderSelect').value,
+      activityLevel: el('profActivitySelect').value,
+      fitnessGoal: el('profGoalSelect').value
+    });
+    showToast('Profile updated!');
+  });
+
+  // Weight log save
+  el('weightLogForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const unit = store.getSettings().unit;
+    const dateKey = el('weightDateInput').value || toDateKey();
+    const wVal = parseFloat(el('weightValInput').value);
+    if (!Number.isFinite(wVal) || wVal <= 0) {
+      showToast('Enter a valid weight.');
+      return;
+    }
+    const wKg = toKg(wVal, unit);
+    const note = el('weightNoteInput').value.trim();
+    store.setWeightLog(dateKey, wKg, note);
+    el('weightValInput').value = '';
+    el('weightNoteInput').value = '';
+    showToast('Weight logged! Graph updated.');
+  });
+
+  // Motivational Quote actions
+  el('openQuoteBtn').addEventListener('click', () => openQuoteModal(true));
+  el('shuffleBannerQuoteBtn').addEventListener('click', () => {
+    renderQuoteUI(getRandomQuote(currentQuote?.text));
+  });
+  el('shuffleQuoteBtn').addEventListener('click', () => {
+    renderQuoteUI(getRandomQuote(currentQuote?.text));
+  });
+  el('dismissQuoteBtn').addEventListener('click', closeQuoteModal);
+  el('quoteBackdrop').addEventListener('click', closeQuoteModal);
+
+  // Theme toggle
+  el('themeToggleBtn').addEventListener('click', () => {
+    const next = store.getSettings().theme === 'dark' ? 'light' : 'dark';
+    store.updateSettings({ theme: next });
+    applyTheme(next);
+  });
+
+  // Date navigation
+  const goToday = () => setSelectedDate(toDateKey());
+  const goPrev = () => setSelectedDate(addDays(selectedDateKey, -1));
+  const goNext = () => setSelectedDate(addDays(selectedDateKey, 1));
+
+  el('jumpTodayBtn').addEventListener('click', goToday);
+  el('prevDayBtn').addEventListener('click', goPrev);
+  el('nextDayBtn').addEventListener('click', goNext);
+  el('tasksTodayBtn').addEventListener('click', goToday);
+  el('tasksPrevDayBtn').addEventListener('click', goPrev);
+  el('tasksNextDayBtn').addEventListener('click', goNext);
+  el('journalTodayBtn').addEventListener('click', goToday);
+  el('journalPrevDayBtn').addEventListener('click', goPrev);
+  el('journalNextDayBtn').addEventListener('click', goNext);
+
+  el('datePicker').addEventListener('change', (e) => {
+    if (e.target.value) setSelectedDate(e.target.value);
+  });
+
+  // Quick Task Add
+  el('quickTaskForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = el('quickTaskInput');
+    const title = input.value.trim();
+    if (!title) return;
+    store.addTask(selectedDateKey, { title, category: 'Focus', priority: 'normal' });
+    input.value = '';
+    showToast('Task added!');
+  });
+
+  // Full Task Builder
+  el('fullTaskForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const titleInput = el('taskTitleInput');
+    const title = titleInput.value.trim();
+    if (!title) return;
+
+    const category = el('taskCategoryInput').value.trim() || 'General';
+    const priority = el('taskPrioritySelect').value;
+    const makeRecurring = el('taskRecurringCheck').checked;
+
+    store.addTask(selectedDateKey, { title, category, priority, makeRecurring });
+    titleInput.value = '';
+    el('taskRecurringCheck').checked = false;
+    showToast(makeRecurring ? 'Daily recurring task added!' : 'Custom task added!');
+  });
+
+  // Carry over unfinished tasks
+  el('carryOverBtn').addEventListener('click', () => {
+    const prevKey = addDays(selectedDateKey, -1);
+    const added = store.carryOverUnfinished(prevKey, selectedDateKey);
+    if (added > 0) {
+      showToast(`Carried over ${added} unfinished task${added === 1 ? '' : 's'}.`);
+    } else {
+      showToast('No unfinished tasks from the previous day.');
+    }
+  });
+
+  // Task filters
+  document.querySelectorAll('.task-filter-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      taskFilter = btn.dataset.taskFilter;
+      document.querySelectorAll('.task-filter-btn').forEach((b) =>
+        b.classList.toggle('active', b === btn)
+      );
+      renderTasksView();
+    });
+  });
+
+  // Heatmap mode toggle
+  document.querySelectorAll('.heatmap-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      heatmapMode = btn.dataset.hm;
+      document.querySelectorAll('.heatmap-mode-btn').forEach((b) =>
+        b.classList.toggle('active', b === btn)
+      );
+      renderHeatmap();
+    });
+  });
+
+  // Running status buttons
+  el('btnStatusRan').addEventListener('click', () => {
+    const existing = store.getRunLog(selectedDateKey);
+    populateForm(existing);
+    isEditingForm = true;
+    renderSelectedDay();
+    el('inputDistance').focus();
+  });
+
+  el('btnStatusRest').addEventListener('click', () => {
+    store.setRunLog(selectedDateKey, { status: 'rest' });
+    isEditingForm = false;
+    showToast('Rest day logged — streak protected.');
+  });
+
+  el('btnStatusMissed').addEventListener('click', () => {
+    store.setRunLog(selectedDateKey, { status: 'missed' });
+    isEditingForm = false;
+    showToast('Day marked as no run.');
+  });
+
+  // Live run metrics
+  el('inputDistance').addEventListener('input', () => {
+    speedManuallyEdited = false;
+    updateLiveMetrics();
+  });
+  el('inputDuration').addEventListener('input', () => {
+    speedManuallyEdited = false;
+    updateLiveMetrics();
+  });
+  el('inputSpeed').addEventListener('input', () => {
+    speedManuallyEdited = el('inputSpeed').value.trim() !== '';
+    updateLiveMetrics();
+  });
+
+  // Run form save
+  el('runForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const unit = store.getSettings().unit;
+    const distVal = parseFloat(el('inputDistance').value);
+    const durMins = parseDurationToMinutes(el('inputDuration').value);
+    const spdVal = parseFloat(el('inputSpeed').value);
+    const elevVal = parseFloat(el('inputElevation').value);
+
+    const distKm = Number.isFinite(distVal) && distVal > 0 ? toKm(distVal, unit) : null;
+    const spdKmh =
+      Number.isFinite(spdVal) && spdVal > 0
+        ? unit === 'mi'
+          ? spdVal * 1.60934
+          : spdVal
+        : null;
+    const elevM = Number.isFinite(elevVal) && elevVal >= 0 ? toMeters(elevVal, unit) : null;
+
+    const metrics = computeMetrics({
+      distanceKm: distKm,
+      durationMins: durMins,
+      speedKmh: spdKmh
+    });
+
+    store.setRunLog(selectedDateKey, {
+      status: 'ran',
+      distanceKm: metrics.distanceKm,
+      durationMins: metrics.durationMins,
+      speedKmh: metrics.speedKmh,
+      paceMinPerKm: metrics.paceMinPerKm,
+      elevationM: elevM,
+      runType: el('inputRunType').value,
+      notes: el('inputNotes').value.trim()
+    });
+
+    isEditingForm = false;
+    showToast('Run saved! Streak updated.');
+  });
+
+  el('cancelFormBtn').addEventListener('click', () => {
+    isEditingForm = false;
+    renderSelectedDay();
+  });
+
+  el('editRunBtn').addEventListener('click', () => {
+    populateForm(store.getRunLog(selectedDateKey));
+    isEditingForm = true;
+    renderSelectedDay();
+  });
+
+  const handleClearRun = () => {
+    store.clearRunLog(selectedDateKey);
+    isEditingForm = false;
+    showToast('Run entry cleared.');
+  };
+  el('clearDayBtn').addEventListener('click', handleClearRun);
+  el('clearLoggedBtn').addEventListener('click', handleClearRun);
+
+  // History filters
+  document.querySelectorAll('.filter-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      historyFilter = btn.dataset.filter;
+      document.querySelectorAll('.filter-btn').forEach((b) =>
+        b.classList.toggle('active', b === btn)
+      );
+      renderHistoryView();
+    });
+  });
+
+  // Settings modal
+  const openSettings = () => {
+    const s = store.getSettings();
+    el('settingShowQuoteOnOpen').checked = s.showQuoteOnOpen !== false;
+    el('settingUnit').value = s.unit;
+    el('settingWeeklyTarget').value = s.weeklyRunTarget;
+    el('settingRestAllowance').value = s.weeklyRestAllowance;
+    el('settingsModal').classList.remove('hidden');
+  };
+  const closeSettings = () => el('settingsModal').classList.add('hidden');
+
+  el('settingsBtn').addEventListener('click', openSettings);
+  el('closeSettingsBtn').addEventListener('click', closeSettings);
+  el('settingsBackdrop').addEventListener('click', closeSettings);
+
+  el('settingShowQuoteOnOpen').addEventListener('change', (e) => {
+    store.updateSettings({ showQuoteOnOpen: e.target.checked });
+  });
+
+  el('settingUnit').addEventListener('change', (e) => {
+    store.updateSettings({ unit: e.target.value });
+    updateUnitLabels(e.target.value);
+    showToast(`Units set to ${e.target.value === 'mi' ? 'Imperial' : 'Metric'}`);
+  });
+
+  el('settingWeeklyTarget').addEventListener('change', (e) => {
+    const v = Math.min(7, Math.max(1, Number(e.target.value) || 6));
+    e.target.value = v;
+    store.updateSettings({ weeklyRunTarget: v });
+  });
+
+  el('settingRestAllowance').addEventListener('change', (e) => {
+    const v = Math.min(3, Math.max(0, Number(e.target.value) || 0));
+    e.target.value = v;
+    store.updateSettings({ weeklyRestAllowance: v });
+  });
+
+  // Load Demo Data (for quick testing / friend previews)
+  el('loadDemoBtn').addEventListener('click', () => {
+    if (confirm('Load 7 days of sample runs, tasks, weight logs, and named journal chapters? (Replaces current local data)')) {
+      store.loadDemoData();
+      isEditingForm = false;
+      isEditingJournal = false;
+      isEditingProfile = false;
+      closeSettings();
+      showToast('Demo data loaded! Explore all tabs.');
+    }
+  });
+
+  // Export JSON
+  el('exportBtn').addEventListener('click', () => {
+    const blob = new Blob([store.exportJSON()], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `paceflow-backup-${toDateKey()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Backup exported.');
+  });
+
+  // Import JSON
+  el('importInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      store.importJSON(text);
+      showToast('Backup imported successfully.');
+      closeSettings();
+    } catch (err) {
+      showToast(err.message || 'Could not import file.');
+    }
+    e.target.value = '';
+  });
+
+  // Reset all
+  el('resetAllBtn').addEventListener('click', () => {
+    if (confirm('Delete all locally stored tasks, runs, and settings?')) {
+      store.resetAll();
+      isEditingForm = false;
+      closeSettings();
+      showToast('All local data cleared.');
+    }
+  });
+}
+
+function init() {
+  const settings = store.getSettings();
+  applyTheme(settings.theme);
+  updateUnitLabels(settings.unit);
+
+  store.syncRecurringForDate(selectedDateKey);
+  bindEvents();
+
+  store.subscribe(() => {
+    const s = store.getSettings();
+    applyTheme(s.theme);
+    updateUnitLabels(s.unit);
+    renderAll();
+  });
+
+  // Initialize quote & show on-open motivational popup
+  renderQuoteUI(getQuoteOfTheDay(selectedDateKey));
+  if (settings.showQuoteOnOpen !== false) {
+    openQuoteModal(false);
+  }
+
+  renderAll();
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+}
+
+init();
