@@ -1,5 +1,5 @@
 export const DEFAULT_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyCNLyPCxL6OA-Et4EVaXmo-Nj0jQZbfn_o",
+  apiKey: "AIzaSyCNLyPCxL6OA-Et4EVaXmo-NjOjQZbfn_o",
   authDomain: "paceflow13.firebaseapp.com",
   projectId: "paceflow13",
   storageBucket: "paceflow13.firebasestorage.app",
