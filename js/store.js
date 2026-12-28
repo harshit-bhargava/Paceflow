@@ -51,6 +51,7 @@ export function getDefaultState() {
     settings: {
       theme: 'light',
       unit: 'km',
+      currency: '₹',
       weeklyRunTarget: 6,
       weeklyRestAllowance: 1,
       showQuoteOnOpen: true,
@@ -216,6 +217,48 @@ class Store {
   clearJournal(dateKey) {
     if (!this.state.logs[dateKey]) return;
     delete this.state.logs[dateKey].journal;
+    this.cleanupDay(dateKey);
+    this.save();
+  }
+
+  // --- Spending Tracker Module ---
+
+  getExpenses(dateKey) {
+    return this.state.logs[dateKey]?.expenses || [];
+  }
+
+  addExpense(dateKey, { amount, place, category = 'Food', necessary = true, feeling = 'Worth It', note = '' }) {
+    const numAmt = Number(amount);
+    const cleanPlace = String(place || '').trim();
+    if (!Number.isFinite(numAmt) || numAmt <= 0 || !cleanPlace) return null;
+
+    if (!this.state.logs[dateKey]) {
+      this.state.logs[dateKey] = {};
+    }
+    if (!Array.isArray(this.state.logs[dateKey].expenses)) {
+      this.state.logs[dateKey].expenses = [];
+    }
+
+    const expense = {
+      id: makeId('exp'),
+      amount: Number(numAmt.toFixed(2)),
+      place: cleanPlace,
+      category: String(category || 'Other').trim() || 'Other',
+      necessary: Boolean(necessary),
+      feeling: String(feeling || 'Neutral').trim(),
+      note: String(note || '').trim(),
+      createdAt: new Date().toISOString()
+    };
+
+    this.state.logs[dateKey].expenses.push(expense);
+    this.save();
+    return expense;
+  }
+
+  deleteExpense(dateKey, expenseId) {
+    const day = this.state.logs[dateKey];
+    if (!day || !Array.isArray(day.expenses)) return;
+    day.expenses = day.expenses.filter((e) => e.id !== expenseId);
     this.cleanupDay(dateKey);
     this.save();
   }
@@ -394,8 +437,9 @@ class Store {
     const hasWeight = Boolean(day.weight);
     const hasJournal = Boolean(day.journal);
     const hasTasks = Array.isArray(day.tasks) && day.tasks.length > 0;
+    const hasExpenses = Array.isArray(day.expenses) && day.expenses.length > 0;
     const hasDismissed = Array.isArray(day.dismissedRecurring) && day.dismissedRecurring.length > 0;
-    if (!hasRun && !hasWeight && !hasJournal && !hasTasks && !hasDismissed) {
+    if (!hasRun && !hasWeight && !hasJournal && !hasTasks && !hasExpenses && !hasDismissed) {
       delete this.state.logs[dateKey];
     }
   }
@@ -482,10 +526,42 @@ class Store {
         createdAt: new Date().toISOString()
       }));
 
+      const demoExpensesByOffset = {
+        [-6]: [
+          { amount: 240, place: 'Fresh Fruit & Oats', category: 'Food', necessary: true, feeling: 'Worth It', note: 'Weekly breakfast prep' }
+        ],
+        [-5]: [
+          { amount: 180, place: 'Metro & Auto', category: 'Transport', necessary: true, feeling: 'Neutral', note: 'Commute' },
+          { amount: 320, place: 'Iced Coffee & Pastry', category: 'Food', necessary: false, feeling: 'Guilty', note: 'Impulse afternoon break' }
+        ],
+        [-4]: [
+          { amount: 650, place: 'Dinner with Friends', category: 'Fun', necessary: false, feeling: 'Happy', note: 'Great catch-up' }
+        ],
+        [-3]: [
+          { amount: 499, place: 'Running Socks (2-pack)', category: 'Fitness', necessary: true, feeling: 'Worth It', note: 'No more blisters' }
+        ],
+        [-2]: [
+          { amount: 890, place: 'Late-night Online Order', category: 'Shopping', necessary: false, feeling: 'Regret', note: 'Did not really need this' }
+        ],
+        [-1]: [
+          { amount: 350, place: 'Groceries & Eggs', category: 'Food', necessary: true, feeling: 'Worth It', note: 'Meal prep' }
+        ],
+        [0]: [
+          { amount: 160, place: 'Post-run Coconut Water & Lunch', category: 'Food', necessary: true, feeling: 'Worth It', note: '' },
+          { amount: 220, place: 'Cold Brew with Friends', category: 'Fun', necessary: false, feeling: 'Happy', note: 'Reviewing PaceFlow together' }
+        ]
+      };
+      const expenses = (demoExpensesByOffset[d.offset] || []).map((e) => ({
+        id: makeId('exp'),
+        ...e,
+        createdAt: new Date().toISOString()
+      }));
+
       base.logs[key] = {
         run: { ...d.run, updatedAt: new Date().toISOString() },
         weight: { weightKg: d.weight, note: 'Morning weigh-in', updatedAt: new Date().toISOString() },
         tasks,
+        expenses,
         journal: {
           dayName: d.dayName,
           mood: d.mood,

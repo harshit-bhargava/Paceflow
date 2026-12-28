@@ -275,3 +275,76 @@ export function renderSpeedChart(container, runs, unit = 'km') {
     </svg>
   `;
 }
+
+export function renderSpendChart(container, trendData, currencySymbol = '₹') {
+  const hasAny = trendData.some((d) => d.total > 0);
+  if (!hasAny) {
+    container.innerHTML = `<div class="chart-empty">Log expenses to see your 14-day Necessary vs. Not Necessary spending trend.</div>`;
+    return;
+  }
+
+  const width = 560;
+  const height = 225;
+  const pad = { top: 26, right: 14, bottom: 38, left: 14 };
+  const innerW = width - pad.left - pad.right;
+  const innerH = height - pad.top - pad.bottom;
+
+  const maxVal = Math.max(...trendData.map((d) => d.total), 1);
+  const yMax = maxVal * 1.15;
+
+  const slotW = innerW / trendData.length;
+  const trackW = Math.min(18, slotW * 0.48);
+
+  let highlightIdx = trendData.length - 1;
+  let peakVal = -1;
+  trendData.forEach((d, i) => {
+    if (d.total >= peakVal && d.total > 0) {
+      peakVal = d.total;
+      highlightIdx = i;
+    }
+  });
+
+  const bars = trendData
+    .map((d, i) => {
+      const cx = pad.left + i * slotW + slotW / 2;
+      const x = cx - trackW / 2;
+      const isHi = i === highlightIdx;
+      const showLabel = i % 2 === 0 || i === trendData.length - 1 || isHi;
+
+      const totalH = d.total > 0 ? Math.max(8, (d.total / yMax) * innerH) : 0;
+      const necH = d.total > 0 ? (d.necessaryTotal / d.total) * totalH : 0;
+      const unnecH = Math.max(0, totalH - necH);
+
+      const necY = pad.top + innerH - necH;
+      const unnecY = necY - unnecH;
+
+      const titleText =
+        d.total > 0
+          ? `${d.dateKey}: ${currencySymbol}${Math.round(d.total)} (Necessary: ${currencySymbol}${Math.round(d.necessaryTotal)}, Not Necessary: ${currencySymbol}${Math.round(d.unnecessaryTotal)})`
+          : `${d.dateKey}: No spend`;
+
+      return `
+      <g class="capsule-group">
+        ${isHi ? `<rect x="${x - 6}" y="${pad.top - 6}" width="${trackW + 12}" height="${innerH + 12}" rx="8" class="capsule-highlight-frame" />` : ''}
+        <rect x="${x}" y="${pad.top}" width="${trackW}" height="${innerH}" rx="4" class="capsule-track">
+          <title>${titleText}</title>
+        </rect>
+        ${necH > 0 ? `<rect x="${x}" y="${necY}" width="${trackW}" height="${necH}" rx="3" class="capsule-fill-nec">
+          <title>${titleText}</title>
+        </rect>` : ''}
+        ${unnecH > 0 ? `<rect x="${x}" y="${unnecY}" width="${trackW}" height="${unnecH}" rx="3" class="capsule-fill-unnec">
+          <title>${titleText}</title>
+        </rect>` : ''}
+        ${isHi && d.total > 0 ? `<text x="${cx}" y="${pad.top - 10}" text-anchor="middle" class="chart-value-text">${currencySymbol}${Math.round(d.total)}</text>` : ''}
+        ${showLabel ? `<text x="${cx}" y="${height - 10}" text-anchor="middle" class="chart-axis-text ${isHi ? 'is-bold' : ''}">${shortLabel(d.dateKey)}</text>` : ''}
+      </g>
+    `;
+    })
+    .join('');
+
+  container.innerHTML = `
+    <svg viewBox="0 0 ${width} ${height}" class="chart-svg" role="img" aria-label="14-day spending trend">
+      ${bars}
+    </svg>
+  `;
+}

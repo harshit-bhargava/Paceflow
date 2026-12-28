@@ -39,7 +39,15 @@ import {
   weightUnitLabel
 } from './profile.js';
 import {
+  SPEND_FEELINGS,
+  formatCurrency,
+  getDaySpendSummary,
+  getMonthSpendSummary,
+  getSpendTrend
+} from './spending.js';
+import {
   renderDistanceChart,
+  renderSpendChart,
   renderSpeedChart,
   renderTaskCompletionChart,
   renderWeightChart
@@ -49,12 +57,15 @@ let selectedDateKey = toDateKey();
 let activeTab = 'today';
 let historyFilter = 'all';
 let taskFilter = 'all';
+let spendFilter = 'all';
 let heatmapMode = 'tasks';
 let isEditingForm = false;
 let isEditingProfile = false;
 let isEditingJournal = false;
 let selectedJournalMood = '';
 let journalSearchQuery = '';
+let spendNecessary = true;
+let selectedSpendFeeling = 'Worth It';
 let speedManuallyEdited = false;
 let currentQuote = getRandomQuote();
 
@@ -158,6 +169,7 @@ function switchTab(tab) {
 
   if (tab === 'today') renderTodayView();
   if (tab === 'tasks') renderTasksView();
+  if (tab === 'spend') renderSpendView();
   if (tab === 'journal') renderJournalView();
   if (tab === 'progress') renderProgressView();
   if (tab === 'history') renderHistoryView();
@@ -168,6 +180,7 @@ function renderAll() {
   renderHeaderProfile();
   renderTodayView();
   if (activeTab === 'tasks') renderTasksView();
+  if (activeTab === 'spend') renderSpendView();
   if (activeTab === 'journal') renderJournalView();
   if (activeTab === 'progress') renderProgressView();
   if (activeTab === 'history') renderHistoryView();
@@ -490,10 +503,168 @@ function renderTodayJournalPreview() {
   `;
 }
 
+function getFeelingTone(feeling) {
+  const found = SPEND_FEELINGS.find((f) => f.key === feeling);
+  return found ? found.tone : 'neutral';
+}
+
+function renderTodaySpendPreview() {
+  const currency = store.getSettings().currency || '₹';
+  const expenses = store.getExpenses(selectedDateKey);
+  const summary = getDaySpendSummary(expenses);
+  el('todaySpendTotalBadge').textContent = formatCurrency(summary.total, currency);
+
+  const body = el('todaySpendPreviewBody');
+  if (expenses.length === 0) {
+    body.innerHTML = `<div class="empty-state">No spending logged for this day. Tap <strong>Log Spend</strong> to track amount, necessity &amp; feeling.</div>`;
+    return;
+  }
+
+  const latest = expenses.slice(-3).reverse();
+  body.innerHTML = `
+    <div class="spend-preview-stats">
+      <span><strong>${summary.count}</strong> ${summary.count === 1 ? 'expense' : 'expenses'}</span>
+      <span>&middot;</span>
+      <span>Necessary: <strong>${summary.necessaryPct}%</strong> (${formatCurrency(summary.necessaryTotal, currency)})</span>
+      ${summary.unnecessaryTotal > 0 ? `<span>&middot;</span><span>Not Necessary: <strong>${formatCurrency(summary.unnecessaryTotal, currency)}</strong></span>` : ''}
+    </div>
+    <div class="spend-list">
+      ${latest
+        .map((item) => {
+          const tone = getFeelingTone(item.feeling);
+          return `
+            <div class="spend-item">
+              <div class="spend-item-main">
+                <span class="spend-item-title">${escapeHtml(item.place)}</span>
+                <div class="spend-item-tags">
+                  <span class="spend-tag">${escapeHtml(item.category)}</span>
+                  <span class="spend-tag ${item.necessary ? 'tag-nec' : 'tag-unnec'}">${item.necessary ? 'Necessary' : 'Not Necessary'}</span>
+                  <span class="spend-tag tag-feeling-${tone}">${escapeHtml(item.feeling)}</span>
+                </div>
+              </div>
+              <div class="spend-item-right">
+                <span class="spend-item-amt">${formatCurrency(item.amount, currency)}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
+function syncSpendControlsUI() {
+  el('btnSpendNecessary').classList.toggle('active', spendNecessary === true);
+  el('btnSpendUnnecessary').classList.toggle('active', spendNecessary === false);
+  document.querySelectorAll('#spendFeelingPills .feeling-pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.feeling === selectedSpendFeeling);
+  });
+}
+
+function renderSpendView() {
+  const currency = store.getSettings().currency || '₹';
+  document.querySelectorAll('.currency-symbol').forEach((n) => (n.textContent = currency));
+
+  const logs = store.getAllLogs();
+  const expenses = store.getExpenses(selectedDateKey);
+  const daySum = getDaySpendSummary(expenses);
+  const monthSum = getMonthSpendSummary(logs, selectedDateKey);
+
+  const todayKey = toDateKey();
+  const shortDate =
+    selectedDateKey === todayKey
+      ? 'Today'
+      : parseDateKey(selectedDateKey).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+  el('spendHeroDayLabel').textContent = selectedDateKey === todayKey ? "TODAY'S SPEND" : `${shortDate.toUpperCase()} SPEND`;
+  el('spendDayTotal').textContent = formatCurrency(daySum.total, currency);
+  el('spendDayCount').textContent = `${daySum.count} ${daySum.count === 1 ? 'expense' : 'expenses'}`;
+  el('spendMonthCountChip').textContent = `${monthSum.count} logged`;
+  el('spendMonthTotal').textContent = formatCurrency(monthSum.total, currency);
+  el('spendNecessarySplitSub').textContent =
+    monthSum.total > 0
+      ? `${monthSum.necessaryPct}% necessary · ${100 - monthSum.necessaryPct}% not necessary`
+      : 'No expenses this month yet';
+
+  el('spendSelectedDateLabel').textContent = formatReadableDate(selectedDateKey);
+  el('spendListDateLabel').textContent = shortDate;
+
+  syncSpendControlsUI();
+
+  const listEl = el('spendList');
+  const filtered = expenses.filter((e) => {
+    if (spendFilter === 'necessary') return e.necessary;
+    if (spendFilter === 'unnecessary') return !e.necessary;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="empty-state">${
+      expenses.length === 0
+        ? 'No expenses logged for this day yet. Use the form above to record one!'
+        : 'No expenses match this filter for the selected day.'
+    }</div>`;
+  } else {
+    listEl.innerHTML = filtered
+      .slice()
+      .reverse()
+      .map((item) => {
+        const tone = getFeelingTone(item.feeling);
+        return `
+          <div class="spend-item">
+            <div class="spend-item-main">
+              <span class="spend-item-title">${escapeHtml(item.place)}</span>
+              <div class="spend-item-tags">
+                <span class="spend-tag">${escapeHtml(item.category)}</span>
+                <span class="spend-tag ${item.necessary ? 'tag-nec' : 'tag-unnec'}">${item.necessary ? 'Necessary' : 'Not Necessary'}</span>
+                <span class="spend-tag tag-feeling-${tone}">${escapeHtml(item.feeling)}</span>
+              </div>
+              ${item.note ? `<p class="spend-item-note">${escapeHtml(item.note)}</p>` : ''}
+            </div>
+            <div class="spend-item-right">
+              <span class="spend-item-amt">${formatCurrency(item.amount, currency)}</span>
+              <button type="button" class="task-del-btn spend-del-btn" data-exp-id="${item.id}" aria-label="Delete expense">&times;</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    listEl.querySelectorAll('.spend-del-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        store.deleteExpense(selectedDateKey, btn.dataset.expId);
+        showToast('Expense removed.');
+      });
+    });
+  }
+
+  renderSpendChart(el('spendTabChart'), getSpendTrend(logs, 14, selectedDateKey), currency);
+
+  const unnecPct = monthSum.total > 0 ? 100 - monthSum.necessaryPct : 0;
+  el('spendSplitNecLabel').textContent = `Necessary: ${formatCurrency(monthSum.necessaryTotal, currency)} (${monthSum.necessaryPct}%)`;
+  el('spendSplitUnnecLabel').textContent = `Not Necessary: ${formatCurrency(monthSum.unnecessaryTotal, currency)} (${unnecPct}%)`;
+  el('spendSplitNecFill').style.width = `${monthSum.necessaryPct}%`;
+  el('spendSplitUnnecFill').style.width = `${unnecPct}%`;
+
+  const feelingWrap = el('spendFeelingSummary');
+  const activeFeelings = SPEND_FEELINGS.filter((f) => (monthSum.feelingCounts[f.key] || 0) > 0);
+  if (activeFeelings.length === 0) {
+    feelingWrap.innerHTML = `<span class="see-all-label">Log expenses to see how your spending makes you feel.</span>`;
+  } else {
+    feelingWrap.innerHTML = activeFeelings
+      .map((f) => {
+        const count = monthSum.feelingCounts[f.key];
+        return `<span class="spend-tag tag-feeling-${f.tone}">${escapeHtml(f.key)}: <strong>${count}</strong></span>`;
+      })
+      .join('');
+  }
+}
+
 function renderTodayView() {
   renderKPIs();
   renderWeekStrip();
   renderTodayTaskPreview();
+  renderTodaySpendPreview();
   renderTodayJournalPreview();
   renderSelectedDay();
 }
@@ -728,10 +899,12 @@ function renderProgressView() {
 
   const prof = store.getProfile();
   const weightHistory = getWeightHistory(logs);
+  const currency = settings.currency || '₹';
   renderWeightChart(el('progressWeightChart'), weightHistory, prof.goalWeightKg, unit);
   renderTaskCompletionChart(el('taskCompletionChart'), taskTrend);
   renderDistanceChart(el('distanceChart'), allRuns.recentRuns, unit);
   renderSpeedChart(el('speedChart'), allRuns.recentRuns, unit);
+  renderSpendChart(el('progressSpendChart'), getSpendTrend(logs, 14), currency);
   renderHeatmap();
 }
 
@@ -810,7 +983,9 @@ function renderHeatmap() {
 
 function renderHistoryView() {
   const list = el('historyList');
-  const unit = store.getSettings().unit;
+  const settings = store.getSettings();
+  const unit = settings.unit;
+  const currency = settings.currency || '₹';
   const logs = store.getAllLogs();
 
   const entries = Object.keys(logs)
@@ -819,8 +994,10 @@ function renderHistoryView() {
       const hasRun = Boolean(day?.run?.status);
       const hasTasks = Array.isArray(day?.tasks) && day.tasks.length > 0;
       const hasJournal = Boolean(day?.journal);
-      if (!hasRun && !hasTasks && !hasJournal) return false;
+      const hasExpenses = Array.isArray(day?.expenses) && day.expenses.length > 0;
+      if (!hasRun && !hasTasks && !hasJournal && !hasExpenses) return false;
       if (historyFilter === 'tasks') return hasTasks;
+      if (historyFilter === 'spend') return hasExpenses;
       if (historyFilter === 'journal') return hasJournal;
       if (historyFilter === 'ran') return day?.run?.status === 'ran';
       if (historyFilter === 'rest') return day?.run?.status === 'rest';
@@ -830,7 +1007,7 @@ function renderHistoryView() {
     .reverse();
 
   if (entries.length === 0) {
-    list.innerHTML = `<div class="empty-state">No entries yet for this filter. Add tasks, write a journal entry, or log a run!</div>`;
+    list.innerHTML = `<div class="empty-state">No entries yet for this filter. Add tasks, log spending, write a journal entry, or log a run!</div>`;
     return;
   }
 
@@ -840,7 +1017,9 @@ function renderHistoryView() {
       const run = day.run;
       const journal = day.journal;
       const tasks = Array.isArray(day.tasks) ? day.tasks : [];
+      const expenses = Array.isArray(day.expenses) ? day.expenses : [];
       const tStats = getCompletionStats(tasks);
+      const sStats = getDaySpendSummary(expenses);
 
       const dateStr = parseDateKey(key).toLocaleDateString('en-US', {
         weekday: 'short',
@@ -853,6 +1032,9 @@ function renderHistoryView() {
       if (journal) {
         const jTitle = journal.dayName ? `“${journal.dayName}”` : 'Diary entry';
         lines.push(`Journal: ${jTitle}${journal.mood ? ` · ${journal.mood}` : ''}`);
+      }
+      if (sStats.count > 0) {
+        lines.push(`Spend: ${formatCurrency(sStats.total, currency)} (${sStats.count} ${sStats.count === 1 ? 'item' : 'items'} · ${sStats.necessaryPct}% necessary)`);
       }
       if (tStats.total > 0) {
         lines.push(`Tasks: ${tStats.completed}/${tStats.total} done (${tStats.percent}%)`);
@@ -875,6 +1057,9 @@ function renderHistoryView() {
       const badges = [];
       if (journal) {
         badges.push(`<span class="history-badge badge-journal">Journal</span>`);
+      }
+      if (sStats.count > 0) {
+        badges.push(`<span class="history-badge badge-spend">${formatCurrency(sStats.total, currency)}</span>`);
       }
       if (tStats.total > 0) {
         badges.push(`<span class="history-badge badge-task">${tStats.percent}% tasks</span>`);
@@ -1344,6 +1529,7 @@ function bindEvents() {
     const s = store.getSettings();
     el('settingShowQuoteOnOpen').checked = s.showQuoteOnOpen !== false;
     el('settingUnit').value = s.unit;
+    el('settingCurrency').value = s.currency || '₹';
     el('settingWeeklyTarget').value = s.weeklyRunTarget;
     el('settingRestAllowance').value = s.weeklyRestAllowance;
     el('settingsModal').classList.remove('hidden');
@@ -1362,6 +1548,74 @@ function bindEvents() {
     store.updateSettings({ unit: e.target.value });
     updateUnitLabels(e.target.value);
     showToast(`Units set to ${e.target.value === 'mi' ? 'Imperial' : 'Metric'}`);
+  });
+
+  el('settingCurrency').addEventListener('change', (e) => {
+    store.updateSettings({ currency: e.target.value });
+    showToast(`Currency set to ${e.target.value}`);
+  });
+
+  // --- Mindful Spending Events ---
+  el('openSpendTabBtn').addEventListener('click', () => switchTab('spend'));
+  el('progressOpenSpendBtn').addEventListener('click', () => switchTab('spend'));
+  el('spendPrevDayBtn').addEventListener('click', () => selectDate(addDays(selectedDateKey, -1)));
+  el('spendNextDayBtn').addEventListener('click', () => selectDate(addDays(selectedDateKey, 1)));
+  el('spendTodayBtn').addEventListener('click', () => selectDate(toDateKey()));
+
+  el('btnSpendNecessary').addEventListener('click', () => {
+    spendNecessary = true;
+    syncSpendControlsUI();
+  });
+  el('btnSpendUnnecessary').addEventListener('click', () => {
+    spendNecessary = false;
+    syncSpendControlsUI();
+  });
+
+  document.querySelectorAll('#spendFeelingPills .feeling-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedSpendFeeling = btn.dataset.feeling;
+      syncSpendControlsUI();
+    });
+  });
+
+  el('spendForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const amount = Number(el('spendAmountInput').value);
+    const place = el('spendPlaceInput').value.trim();
+    const category = el('spendCategoryInput').value.trim() || 'Other';
+    const note = el('spendNoteInput').value.trim();
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showToast('Enter a valid amount greater than 0.');
+      return;
+    }
+    if (!place) {
+      showToast('Enter where you spent it.');
+      return;
+    }
+
+    store.addExpense(selectedDateKey, {
+      amount,
+      place,
+      category,
+      necessary: spendNecessary,
+      feeling: selectedSpendFeeling,
+      note
+    });
+
+    el('spendAmountInput').value = '';
+    el('spendPlaceInput').value = '';
+    el('spendNoteInput').value = '';
+    showToast('Expense logged!');
+  });
+
+  document.querySelectorAll('.spend-filter-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      spendFilter = btn.dataset.spendFilter;
+      document.querySelectorAll('.spend-filter-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderSpendView();
+    });
   });
 
   el('settingWeeklyTarget').addEventListener('change', (e) => {

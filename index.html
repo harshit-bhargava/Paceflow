@@ -63,6 +63,7 @@
     <nav class="tab-nav" aria-label="Primary navigation">
       <button class="tab-btn active" data-tab="today" type="button">Today</button>
       <button class="tab-btn" data-tab="tasks" type="button">Tasks</button>
+      <button class="tab-btn" data-tab="spend" type="button">Spend</button>
       <button class="tab-btn" data-tab="journal" type="button">Journal</button>
       <button class="tab-btn" data-tab="progress" type="button">Progress</button>
       <button class="tab-btn" data-tab="history" type="button">History</button>
@@ -175,6 +176,18 @@
           </form>
 
           <div id="todayTaskList" class="task-list"></div>
+        </div>
+
+        <!-- Mindful Spending Preview Card -->
+        <div class="card spend-preview-card">
+          <div class="card-header">
+            <div class="module-title-row">
+              <h2>Mindful Spending</h2>
+              <span id="todaySpendTotalBadge" class="pct-pill">₹0</span>
+            </div>
+            <button id="openSpendTabBtn" class="see-all-btn" type="button">Log Spend &rsaquo;</button>
+          </div>
+          <div id="todaySpendPreviewBody" class="spend-preview-body"></div>
         </div>
 
         <!-- Daily Journal Preview Card -->
@@ -414,6 +427,139 @@
         </div>
       </section>
 
+      <!-- MINDFUL SPENDING VIEW -->
+      <section id="view-spend" class="view">
+        <!-- Spend Hero Card -->
+        <div class="hero-card spend-hero">
+          <div class="hero-top-grid">
+            <div class="hero-yellow-block">
+              <span class="hero-eyebrow" id="spendHeroDayLabel">TODAY'S SPEND</span>
+              <div class="spend-hero-amt" id="spendDayTotal">₹0</div>
+              <span class="hero-sub" id="spendDayCount">0 expenses</span>
+            </div>
+            <div class="hero-right-panel">
+              <div class="hero-right-top">
+                <span class="hero-badge-tag">THIS MONTH</span>
+                <span class="journal-count-mini" id="spendMonthCountChip">0 logged</span>
+              </div>
+              <div class="spend-month-val" id="spendMonthTotal">₹0</div>
+              <span class="hero-best-sub" id="spendNecessarySplitSub">No expenses this month yet</span>
+            </div>
+          </div>
+
+          <div class="eod-bottom-bar">
+            <span class="journal-bar-hint" id="spendSelectedDateLabel">Today</span>
+            <div class="date-nav">
+              <button id="spendPrevDayBtn" class="icon-btn-sm" type="button" aria-label="Previous day">&larr;</button>
+              <button id="spendTodayBtn" class="chip-btn" type="button">Today</button>
+              <button id="spendNextDayBtn" class="icon-btn-sm" type="button" aria-label="Next day">&rarr;</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Log Expense Card -->
+        <div class="card">
+          <div class="card-header">
+            <h2>Log an Expense</h2>
+            <span class="see-all-label">Track intent &amp; feeling</span>
+          </div>
+
+          <form id="spendForm" class="run-form">
+            <div class="form-row">
+              <div class="field">
+                <label for="spendAmountInput">Amount (<span class="currency-symbol">₹</span>)</label>
+                <input id="spendAmountInput" type="number" step="0.01" min="0.01" placeholder="e.g. 250" inputmode="decimal" required />
+              </div>
+              <div class="field">
+                <label for="spendCategoryInput">Category</label>
+                <input id="spendCategoryInput" type="text" list="spendCategoryPresets" value="Food" placeholder="e.g. Food, Shopping" />
+                <datalist id="spendCategoryPresets">
+                  <option value="Food"></option>
+                  <option value="Transport"></option>
+                  <option value="Shopping"></option>
+                  <option value="Fitness"></option>
+                  <option value="Bills"></option>
+                  <option value="Fun"></option>
+                  <option value="Other"></option>
+                </datalist>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="spendPlaceInput">Where did you spend it?</label>
+              <input id="spendPlaceInput" type="text" maxlength="90" placeholder="e.g. Swiggy dinner, Metro card, Running shoes, Cafe..." autocomplete="off" required />
+            </div>
+
+            <div class="field">
+              <label>Was it necessary?</label>
+              <div class="nec-toggle-group" role="group" aria-label="Was this expense necessary?">
+                <button type="button" id="btnSpendNecessary" class="nec-toggle-btn is-necessary active" data-necessary="true">Necessary</button>
+                <button type="button" id="btnSpendUnnecessary" class="nec-toggle-btn is-unnecessary" data-necessary="false">Not Necessary</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>How did you feel after spending?</label>
+              <div class="feeling-pills" id="spendFeelingPills" role="group" aria-label="Post-spend feeling">
+                <button type="button" class="feeling-pill tone-positive active" data-feeling="Worth It">Worth It</button>
+                <button type="button" class="feeling-pill tone-positive" data-feeling="Happy">Happy</button>
+                <button type="button" class="feeling-pill tone-neutral" data-feeling="Neutral">Neutral</button>
+                <button type="button" class="feeling-pill tone-negative" data-feeling="Guilty">Guilty</button>
+                <button type="button" class="feeling-pill tone-negative" data-feeling="Regret">Regret</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="spendNoteInput">Quick Reflection (optional)</label>
+              <input id="spendNoteInput" type="text" maxlength="120" placeholder="e.g. Worth every rupee, or impulse buy when bored..." autocomplete="off" />
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn-black">Add Expense</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Selected Day Expenses List -->
+        <div class="card">
+          <div class="card-header">
+            <h2>Expenses for <span id="spendListDateLabel">Today</span></h2>
+            <div class="filter-group">
+              <button class="spend-filter-btn active" data-spend-filter="all" type="button">All</button>
+              <button class="spend-filter-btn" data-spend-filter="necessary" type="button">Necessary</button>
+              <button class="spend-filter-btn" data-spend-filter="unnecessary" type="button">Not Necessary</button>
+            </div>
+          </div>
+          <div id="spendList" class="spend-list"></div>
+        </div>
+
+        <!-- Mindful Insights Card -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Mindful Spending Insights</h2>
+              <p class="card-sub">Last 14 days &mdash; Necessary (green) vs. Not Necessary (red)</p>
+            </div>
+            <span class="see-all-label">14 days</span>
+          </div>
+          <div id="spendTabChart" class="chart-container" style="margin-bottom: 14px;"></div>
+          <div class="spend-split-wrap">
+            <div class="spend-split-labels">
+              <span id="spendSplitNecLabel">Necessary: ₹0 (0%)</span>
+              <span id="spendSplitUnnecLabel">Not Necessary: ₹0 (0%)</span>
+            </div>
+            <div class="spend-split-bar">
+              <div id="spendSplitNecFill" class="spend-split-nec" style="width: 0%"></div>
+              <div id="spendSplitUnnecFill" class="spend-split-unnec" style="width: 0%"></div>
+            </div>
+          </div>
+          <div class="spend-feelings-summary-wrap">
+            <span class="detail-key" style="display:block; margin-bottom:8px;">This Month's Post-Spend Feelings</span>
+            <div id="spendFeelingSummary" class="spend-feeling-chips"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- DIGITAL JOURNAL VIEW -->
       <section id="view-journal" class="view">
         <!-- Hero Chapter Card -->
@@ -568,6 +714,14 @@
 
         <div class="card">
           <div class="card-header">
+            <h2>Spending Trend</h2>
+            <button id="progressOpenSpendBtn" class="see-all-btn" type="button">Open Spend &rsaquo;</button>
+          </div>
+          <div id="progressSpendChart" class="chart-container"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
             <h2>30-Day Consistency</h2>
             <div class="filter-group">
               <button class="heatmap-mode-btn active" data-hm="tasks" type="button">Tasks %</button>
@@ -587,6 +741,7 @@
             <div class="filter-group">
               <button class="filter-btn active" data-filter="all" type="button">All</button>
               <button class="filter-btn" data-filter="tasks" type="button">Tasks</button>
+              <button class="filter-btn" data-filter="spend" type="button">Spend</button>
               <button class="filter-btn" data-filter="journal" type="button">Journal</button>
               <button class="filter-btn" data-filter="ran" type="button">Runs</button>
               <button class="filter-btn" data-filter="rest" type="button">Rest</button>
@@ -779,6 +934,15 @@
           </svg>
         </span>
       </button>
+      <button class="bottom-btn" data-tab="spend" type="button" aria-label="Spend">
+        <span class="bottom-icon-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="5" width="20" height="14" rx="2.5"></rect>
+            <path d="M16 12h4"></path>
+            <circle cx="16" cy="12" r="1"></circle>
+          </svg>
+        </span>
+      </button>
       <button class="bottom-btn" data-tab="journal" type="button" aria-label="Journal">
         <span class="bottom-icon-box">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -786,15 +950,6 @@
             <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
             <line x1="8" y1="7" x2="16" y2="7"></line>
             <line x1="8" y1="11" x2="14" y2="11"></line>
-          </svg>
-        </span>
-      </button>
-      <button class="bottom-btn" data-tab="progress" type="button" aria-label="Progress">
-        <span class="bottom-icon-box">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="18" y1="20" x2="18" y2="10"></line>
-            <line x1="12" y1="20" x2="12" y2="4"></line>
-            <line x1="6" y1="20" x2="6" y2="14"></line>
           </svg>
         </span>
       </button>
@@ -848,6 +1003,16 @@
           <select id="settingUnit">
             <option value="km">Metric (km, km/h, m)</option>
             <option value="mi">Imperial (mi, mph, ft)</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <label for="settingCurrency">Currency Symbol</label>
+          <select id="settingCurrency">
+            <option value="₹">₹ INR (Rupee)</option>
+            <option value="$">$ USD (Dollar)</option>
+            <option value="€">€ EUR (Euro)</option>
+            <option value="£">£ GBP (Pound)</option>
           </select>
         </div>
 
