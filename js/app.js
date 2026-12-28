@@ -46,6 +46,11 @@ import {
   getSpendTrend
 } from './spending.js';
 import {
+  getBadgesAndChallenges,
+  getWeeklyWrappedData,
+  renderBentoCardToDataURL
+} from './wrapped.js';
+import {
   renderDistanceChart,
   renderSpendChart,
   renderSpeedChart,
@@ -66,6 +71,10 @@ let selectedJournalMood = '';
 let journalSearchQuery = '';
 let spendNecessary = true;
 let selectedSpendFeeling = 'Worth It';
+let wrappedSlideIdx = 0;
+let wrappedCache = null;
+let shareCardMode = 'daily';
+let lastShareDataUrl = '';
 let speedManuallyEdited = false;
 let currentQuote = getRandomQuote();
 
@@ -1169,6 +1178,8 @@ function renderProfileView() {
     el('profGoalSelect').value = prof.fitnessGoal || 'Improve Endurance';
   }
 
+  renderBadgesAndChallenges();
+
   const list = el('weightHistoryList');
   if (history.length === 0) {
     list.innerHTML = `<div class="empty-state-compact">No weight entries logged yet. Add your first weigh-in above!</div>`;
@@ -1205,6 +1216,398 @@ function renderProfileView() {
       showToast('Weight entry deleted.');
     });
   });
+}
+
+// ==========================================
+// MILESTONES, BADGES & CUSTOM CHALLENGES
+// ==========================================
+
+function renderBadgesAndChallenges() {
+  const logs = store.getAllLogs();
+  const settings = store.getSettings();
+  const custom = store.getChallenges();
+  const items = getBadgesAndChallenges(logs, settings, custom, toDateKey());
+
+  const unlockedCount = items.filter((b) => b.unlocked).length;
+  el('badgesUnlockedChip').textContent = `${unlockedCount} / ${items.length} unlocked`;
+
+  const grid = el('badgesGrid');
+  grid.innerHTML = items
+    .map((b) => {
+      const progressText = `${b.current} / ${b.target} ${b.unit}`.trim();
+      return `
+        <div class="badge-card ${b.unlocked ? 'is-unlocked' : ''}">
+          <div class="badge-card-top">
+            <span class="badge-tag-pill">${escapeHtml(b.tag)}</span>
+            ${
+              b.unlocked
+                ? `<span class="badge-status-stamp">UNLOCKED</span>`
+                : b.isCustom
+                ? `<button type="button" class="task-del-btn challenge-del-btn" data-ch-id="${b.id}" aria-label="Delete challenge">&times;</button>`
+                : `<span class="see-all-label">${b.percent}%</span>`
+            }
+          </div>
+          <div class="badge-title">${escapeHtml(b.title)}</div>
+          <p class="badge-desc">${escapeHtml(b.desc)}</p>
+          <div class="progress-track">
+            <div class="progress-fill" style="width: ${b.percent}%"></div>
+          </div>
+          <div class="badge-progress-meta">
+            <span>${escapeHtml(progressText)}</span>
+            ${
+              b.isCustom && b.unlocked
+                ? `<button type="button" class="task-del-btn challenge-del-btn" data-ch-id="${b.id}" aria-label="Delete challenge">&times;</button>`
+                : `<span>${b.percent}%</span>`
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  grid.querySelectorAll('.challenge-del-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.deleteChallenge(btn.dataset.chId);
+      showToast('Custom challenge removed.');
+    });
+  });
+}
+
+// ==========================================
+// WEEKLY WRAPPED INTERACTIVE FLASHCARDS
+// ==========================================
+
+function buildWrappedSlides(w) {
+  const speedUnit = w.unit === 'mi' ? 'mph' : 'km/h';
+  const elevUnit = w.unit === 'mi' ? 'ft' : 'm';
+
+  let weightHeadline = '—';
+  let weightSub = 'Log weight in Profile to track weekly trend';
+  if (w.weightDeltaKg !== null) {
+    const absDisp = displayWeight(Math.abs(w.weightDeltaKg), w.unit);
+    const sign = w.weightDeltaKg > 0 ? '+' : w.weightDeltaKg < 0 ? '-' : '';
+    weightHeadline = `${sign}${absDisp.toFixed(1)} ${w.weightUnit}`;
+    weightSub = `Latest check-in: ${displayWeight(w.weightEndKg, w.unit).toFixed(1)} ${w.weightUnit}`;
+  } else if (w.weightEndKg !== null) {
+    weightHeadline = `${displayWeight(w.weightEndKg, w.unit).toFixed(1)} ${w.weightUnit}`;
+    weightSub = '1 weigh-in logged this week';
+  }
+
+  return [
+    {
+      theme: 'wrapped-theme-yellow',
+      html: `
+        <div>
+          <span class="wrapped-pill">PACEFLOW WRAPPED</span>
+          <h3 class="wrapped-headline" style="margin-top:18px;">${escapeHtml(w.userName)}'s<br/>Weekly Recap</h3>
+          <p class="wrapped-sub" style="margin-top:8px;">${escapeHtml(w.dateRangeLabel)}</p>
+        </div>
+        <div>
+          <div class="wrapped-mega-num">${w.activeDays} / 7</div>
+          <p class="wrapped-sub">Active days logged this week</p>
+        </div>
+        <div class="wrapped-mini-grid">
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">Run Streak</span>
+            <span class="wrapped-mini-val">${w.currentStreak} days</span>
+          </div>
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">Top Mood</span>
+            <span class="wrapped-mini-val">${escapeHtml(w.topMood)}</span>
+          </div>
+        </div>
+        <div class="wrapped-tap-hint">Tap flashcard to continue &rarr;</div>
+      `
+    },
+    {
+      theme: 'wrapped-theme-blue',
+      html: `
+        <div>
+          <span class="wrapped-pill">CARD 2 · MILES LOGGED</span>
+          <h3 class="wrapped-headline" style="margin-top:16px;">You kept moving.</h3>
+        </div>
+        <div>
+          <div class="wrapped-mega-num">${w.totalDistDisplay.toFixed(1)} ${w.unit}</div>
+          <p class="wrapped-sub">${w.totalRuns} ${w.totalRuns === 1 ? 'run' : 'runs'} completed · ${w.totalRestDays} rest ${w.totalRestDays === 1 ? 'day' : 'days'}</p>
+        </div>
+        <div class="wrapped-mini-grid">
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">Longest Run</span>
+            <span class="wrapped-mini-val">${w.longestRunDisplay > 0 ? `${w.longestRunDisplay.toFixed(1)} ${w.unit}` : '—'}</span>
+          </div>
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">Avg Speed</span>
+            <span class="wrapped-mini-val">${w.avgSpeedDisplay > 0 ? `${w.avgSpeedDisplay.toFixed(1)} ${speedUnit}` : '—'}</span>
+          </div>
+          <div class="wrapped-mini-box" style="grid-column: 1 / -1;">
+            <span class="wrapped-mini-label">Total Elevation Gain</span>
+            <span class="wrapped-mini-val">+${w.totalElevDisplay} ${elevUnit}</span>
+          </div>
+        </div>
+        <div class="wrapped-tap-hint">Tap for Tasks Execution &rarr;</div>
+      `
+    },
+    {
+      theme: 'wrapped-theme-lime',
+      html: `
+        <div>
+          <span class="wrapped-pill">CARD 3 · EXECUTION</span>
+          <h3 class="wrapped-headline" style="margin-top:16px;">Daily To-Do Discipline</h3>
+        </div>
+        <div>
+          <div class="wrapped-mega-num">${w.avgTaskPct}%</div>
+          <p class="wrapped-sub">Average End-of-Day completion score</p>
+        </div>
+        <div class="wrapped-mini-grid">
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">Tasks Crushed</span>
+            <span class="wrapped-mini-val">${w.tasksDoneTotal} / ${w.tasksCountTotal}</span>
+          </div>
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">100% Perfect Days</span>
+            <span class="wrapped-mini-val">${w.perfectTaskDays} days</span>
+          </div>
+        </div>
+        <div class="wrapped-tap-hint">Tap for Spending &amp; Body &rarr;</div>
+      `
+    },
+    {
+      theme: 'wrapped-theme-coral',
+      html: `
+        <div>
+          <span class="wrapped-pill">CARD 4 · MINDFUL SPEND &amp; BODY</span>
+          <h3 class="wrapped-headline" style="margin-top:16px;">Where your money &amp; body went</h3>
+        </div>
+        <div>
+          <div class="wrapped-mega-num">${formatCurrency(w.spendTotal, w.currency)}</div>
+          <p class="wrapped-sub">${w.spendCount} ${w.spendCount === 1 ? 'expense' : 'expenses'} · ${w.necessaryPct}% Necessary · Top feeling: ${escapeHtml(w.topFeeling)}</p>
+        </div>
+        <div class="wrapped-mini-grid">
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">Necessary Spend</span>
+            <span class="wrapped-mini-val">${formatCurrency(w.spendNecessary, w.currency)}</span>
+          </div>
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">Weight Trend</span>
+            <span class="wrapped-mini-val">${escapeHtml(weightHeadline)}</span>
+          </div>
+        </div>
+        <p class="wrapped-sub" style="font-size:0.78rem;">${escapeHtml(weightSub)}</p>
+        <div class="wrapped-tap-hint">Tap for Your 7 Named Days &rarr;</div>
+      `
+    },
+    {
+      theme: 'wrapped-theme-dark',
+      html: `
+        <div>
+          <span class="wrapped-pill">CARD 5 · YOUR 7 CHAPTERS</span>
+          <h3 class="wrapped-headline" style="margin-top:14px;">Every day, named.</h3>
+        </div>
+        <div class="wrapped-chapters-list">
+          ${w.days
+            .map((d) => {
+              const label =
+                d.dayName ||
+                (d.runStatus === 'ran'
+                  ? `Ran ${displayDistance(d.runDistKm, w.unit).toFixed(1)} ${w.unit}`
+                  : d.taskPct !== null
+                  ? `${d.taskPct}% tasks done`
+                  : 'Quiet day');
+              return `
+                <div class="wrapped-chapter-row">
+                  <span class="wrapped-chapter-day">${escapeHtml(d.weekday)}</span>
+                  <span class="wrapped-chapter-name">${escapeHtml(label)}</span>
+                  ${d.mood ? `<span class="wrapped-chapter-mood">${escapeHtml(d.mood)}</span>` : ''}
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+        <div class="wrapped-tap-hint">Tap for Final Share Card &rarr;</div>
+      `
+    },
+    {
+      theme: 'wrapped-theme-paper',
+      html: `
+        <div>
+          <span class="wrapped-pill">CARD 6 · THAT'S A WRAP</span>
+          <h3 class="wrapped-headline" style="margin-top:14px;">Ready to share with friends?</h3>
+          <p class="wrapped-sub" style="margin-top:4px;">${escapeHtml(w.dateRangeLabel)}</p>
+        </div>
+        <div class="wrapped-mini-grid">
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">Distance</span>
+            <span class="wrapped-mini-val">${w.totalDistDisplay.toFixed(1)} ${w.unit}</span>
+          </div>
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">Avg Tasks</span>
+            <span class="wrapped-mini-val">${w.avgTaskPct}%</span>
+          </div>
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">Mindful Spend</span>
+            <span class="wrapped-mini-val">${w.necessaryPct}% nec.</span>
+          </div>
+          <div class="wrapped-mini-box">
+            <span class="wrapped-mini-label">Top Mood</span>
+            <span class="wrapped-mini-val">${escapeHtml(w.topMood)}</span>
+          </div>
+        </div>
+        <p class="wrapped-sub" style="font-size:0.84rem;">Tap <strong>Share PNG</strong> below to generate a crisp 1080&times;1920 story card for WhatsApp or Instagram.</p>
+        <div class="wrapped-tap-hint">Tap flashcard to replay from Card 1 &#8635;</div>
+      `
+    }
+  ];
+}
+
+function renderWrappedSlide() {
+  if (!wrappedCache) return;
+  const slides = buildWrappedSlides(wrappedCache);
+  const total = slides.length;
+  wrappedSlideIdx = ((wrappedSlideIdx % total) + total) % total;
+
+  el('wrappedProgressBars').innerHTML = slides
+    .map((_, idx) => {
+      const cls = idx < wrappedSlideIdx ? 'is-done' : idx === wrappedSlideIdx ? 'is-active' : '';
+      return `<div class="wrapped-seg ${cls}"><div class="wrapped-seg-fill"></div></div>`;
+    })
+    .join('');
+
+  el('wrappedSlideCounter').textContent = `${wrappedSlideIdx + 1} / ${total}`;
+  el('wrappedPrevBtn').disabled = wrappedSlideIdx === 0;
+  el('wrappedNextBtn').textContent = wrappedSlideIdx === total - 1 ? 'Replay ↻' : 'Next →';
+
+  const current = slides[wrappedSlideIdx];
+  el('wrappedStage').innerHTML = `<div class="wrapped-card ${current.theme}">${current.html}</div>`;
+}
+
+function openWrappedModal() {
+  wrappedCache = getWeeklyWrappedData(
+    store.getAllLogs(),
+    store.getSettings(),
+    store.getProfile(),
+    selectedDateKey
+  );
+  wrappedSlideIdx = 0;
+  renderWrappedSlide();
+  el('wrappedModal').classList.remove('hidden');
+}
+
+function closeWrappedModal() {
+  el('wrappedModal').classList.add('hidden');
+}
+
+// ==========================================
+// SHAREABLE BENTO CARD (1080x1920 PNG)
+// ==========================================
+
+function buildDailySharePayload() {
+  const settings = store.getSettings();
+  const profile = store.getProfile();
+  const logs = store.getAllLogs();
+  const unit = settings.unit || 'km';
+  const currency = settings.currency || '₹';
+
+  const dayLog = store.getDayLog(selectedDateKey);
+  const tStats = getCompletionStats(dayLog.tasks || []);
+  const sStats = getDaySpendSummary(dayLog.expenses || []);
+  const streaks = calculateStreaks(logs, settings.weeklyRestAllowance ?? 1);
+
+  let runHeadline = 'Rest / Off';
+  let runSub = 'Recovery keeps streaks alive';
+  if (dayLog.run?.status === 'ran') {
+    const dist = displayDistance(dayLog.run.distanceKm, unit);
+    runHeadline = dist > 0 ? `${dist.toFixed(1)} ${unit}` : 'Ran!';
+    const parts = [];
+    if (dayLog.run.paceMinPerKm) parts.push(`${formatPace(dayLog.run.paceMinPerKm, unit)} /${unit}`);
+    if (dayLog.run.runType) parts.push(dayLog.run.runType);
+    runSub = parts.join(' · ') || 'Run completed';
+  } else if (dayLog.run?.status === 'rest') {
+    runHeadline = 'Rest Day';
+    runSub = 'Streak protected';
+  }
+
+  const spendHeadline = formatCurrency(sStats.total, currency);
+  const spendSub =
+    sStats.count > 0
+      ? `${sStats.necessaryPct}% necessary · ${sStats.count} ${sStats.count === 1 ? 'item' : 'items'}`
+      : 'No spend logged';
+
+  const quote = getQuoteOfTheDay(selectedDateKey);
+  const journal = dayLog.journal;
+
+  return {
+    userName: profile?.name?.trim() || 'PaceFlow Runner',
+    dateLabel: parseDateKey(selectedDateKey).toLocaleDateString('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric'
+    }),
+    dayName: journal?.dayName || 'Showing Up Daily',
+    mood: journal?.mood || '',
+    taskPct: tStats.percent,
+    taskSub: tStats.total > 0 ? `${tStats.completed} of ${tStats.total} completed` : 'No tasks logged',
+    streak: streaks.current,
+    bestStreak: streaks.best,
+    runHeadline,
+    runSub,
+    spendHeadline,
+    spendSub,
+    noteLabel: journal?.content ? 'FROM MY DIARY' : 'DAILY MOTIVATION',
+    noteText: journal?.content ? journal.content : `“${quote.text}” — ${quote.author}`
+  };
+}
+
+function renderShareCardPreview(mode = shareCardMode) {
+  shareCardMode = mode;
+  document.querySelectorAll('.share-mode-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.shareMode === mode);
+  });
+
+  const payload =
+    mode === 'weekly'
+      ? getWeeklyWrappedData(store.getAllLogs(), store.getSettings(), store.getProfile(), selectedDateKey)
+      : buildDailySharePayload();
+
+  lastShareDataUrl = renderBentoCardToDataURL(mode, payload);
+  el('shareCardPreviewImg').src = lastShareDataUrl;
+}
+
+function openShareCardModal(mode = 'daily') {
+  renderShareCardPreview(mode);
+  el('shareCardModal').classList.remove('hidden');
+}
+
+function closeShareCardModal() {
+  el('shareCardModal').classList.add('hidden');
+}
+
+function downloadLastShareCard() {
+  if (!lastShareDataUrl) return;
+  const a = document.createElement('a');
+  a.href = lastShareDataUrl;
+  a.download = `paceflow-${shareCardMode}-${selectedDateKey}.png`;
+  a.click();
+  showToast('Story PNG downloaded!');
+}
+
+async function nativeShareLastCard() {
+  if (!lastShareDataUrl) return;
+  try {
+    const res = await fetch(lastShareDataUrl);
+    const blob = await res.blob();
+    const file = new File([blob], `paceflow-${shareCardMode}-${selectedDateKey}.png`, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({
+        title: shareCardMode === 'weekly' ? 'My PaceFlow Weekly Wrapped' : 'My PaceFlow Daily Card',
+        text: 'Tracked with PaceFlow',
+        files: [file]
+      });
+      return;
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+  }
+  downloadLastShareCard();
 }
 
 function bindEvents() {
@@ -1667,6 +2070,84 @@ function bindEvents() {
       showToast(err.message || 'Could not import file.');
     }
     e.target.value = '';
+  });
+
+  // --- Weekly Wrapped Flashcards Events ---
+  el('openWrappedBtn').addEventListener('click', openWrappedModal);
+  el('closeWrappedBtn').addEventListener('click', closeWrappedModal);
+  el('wrappedBackdrop').addEventListener('click', closeWrappedModal);
+
+  el('wrappedStage').addEventListener('click', () => {
+    wrappedSlideIdx += 1;
+    renderWrappedSlide();
+  });
+
+  el('wrappedPrevBtn').addEventListener('click', () => {
+    if (wrappedSlideIdx > 0) {
+      wrappedSlideIdx -= 1;
+      renderWrappedSlide();
+    }
+  });
+
+  el('wrappedNextBtn').addEventListener('click', () => {
+    wrappedSlideIdx += 1;
+    renderWrappedSlide();
+  });
+
+  el('wrappedShareBtn').addEventListener('click', () => {
+    closeWrappedModal();
+    openShareCardModal('weekly');
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (el('wrappedModal').classList.contains('hidden')) return;
+    if (e.key === 'ArrowRight' || e.key === ' ') {
+      e.preventDefault();
+      wrappedSlideIdx += 1;
+      renderWrappedSlide();
+    } else if (e.key === 'ArrowLeft') {
+      if (wrappedSlideIdx > 0) {
+        wrappedSlideIdx -= 1;
+        renderWrappedSlide();
+      }
+    } else if (e.key === 'Escape') {
+      closeWrappedModal();
+    }
+  });
+
+  // --- Shareable Bento Card Events ---
+  el('openShareCardBtn').addEventListener('click', () => openShareCardModal('daily'));
+  el('closeShareCardBtn').addEventListener('click', closeShareCardModal);
+  el('shareCardBackdrop').addEventListener('click', closeShareCardModal);
+  el('downloadShareCardBtn').addEventListener('click', downloadLastShareCard);
+  el('nativeShareCardBtn').addEventListener('click', nativeShareLastCard);
+
+  document.querySelectorAll('.share-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => renderShareCardPreview(btn.dataset.shareMode));
+  });
+
+  // --- Custom Challenges Events (Profile) ---
+  el('toggleChallengeFormBtn').addEventListener('click', () => {
+    el('challengeForm').classList.toggle('hidden');
+  });
+
+  el('cancelChallengeBtn').addEventListener('click', () => {
+    el('challengeForm').classList.add('hidden');
+  });
+
+  el('challengeForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const title = el('challengeTitleInput').value.trim();
+    const metric = el('challengeMetricSelect').value;
+    const target = Number(el('challengeTargetInput').value);
+    if (!title || !Number.isFinite(target) || target <= 0) {
+      showToast('Enter a challenge name and positive target.');
+      return;
+    }
+    store.addChallenge({ title, metric, target });
+    el('challengeTitleInput').value = '';
+    el('challengeForm').classList.add('hidden');
+    showToast('Custom challenge added!');
   });
 
   // Reset all

@@ -58,6 +58,7 @@ export function getDefaultState() {
       firebaseConfig: null
     },
     recurringTasks: [],
+    challenges: [],
     logs: {}
   };
 }
@@ -86,6 +87,7 @@ class Store {
           ...(parsed.settings || {})
         },
         recurringTasks: Array.isArray(parsed.recurringTasks) ? parsed.recurringTasks : [],
+        challenges: Array.isArray(parsed.challenges) ? parsed.challenges : [],
         logs: parsed.logs || {}
       };
     } catch {
@@ -260,6 +262,34 @@ class Store {
     if (!day || !Array.isArray(day.expenses)) return;
     day.expenses = day.expenses.filter((e) => e.id !== expenseId);
     this.cleanupDay(dateKey);
+    this.save();
+  }
+
+  // --- Custom Challenges & Milestones ---
+
+  getChallenges() {
+    return this.state.challenges || [];
+  }
+
+  addChallenge({ title, metric = 'month_dist', target = 50 }) {
+    const cleanTitle = String(title || '').trim();
+    const numTarget = Number(target);
+    if (!cleanTitle || !Number.isFinite(numTarget) || numTarget <= 0) return null;
+    if (!Array.isArray(this.state.challenges)) this.state.challenges = [];
+    const ch = {
+      id: makeId('ch'),
+      title: cleanTitle,
+      metric,
+      target: numTarget,
+      createdAt: new Date().toISOString()
+    };
+    this.state.challenges.push(ch);
+    this.save();
+    return ch;
+  }
+
+  deleteChallenge(challengeId) {
+    this.state.challenges = (this.state.challenges || []).filter((c) => c.id !== challengeId);
     this.save();
   }
 
@@ -469,6 +499,7 @@ class Store {
         ...(parsed.settings || {})
       },
       recurringTasks: Array.isArray(parsed.recurringTasks) ? parsed.recurringTasks : [],
+      challenges: Array.isArray(parsed.challenges) ? parsed.challenges : [],
       logs: parsed.logs
     };
     this.save();
@@ -494,6 +525,10 @@ class Store {
     base.recurringTasks = [
       { id: makeId('rec'), title: 'Drink 3L water', category: 'Health', priority: 'normal', createdAt: new Date().toISOString() },
       { id: makeId('rec'), title: 'Read 15 pages', category: 'Focus', priority: 'low', createdAt: new Date().toISOString() }
+    ];
+    base.challenges = [
+      { id: makeId('ch'), title: 'Run 30 km this month', metric: 'month_dist', target: 30, createdAt: new Date().toISOString() },
+      { id: makeId('ch'), title: 'Complete 20 tasks this month', metric: 'month_tasks', target: 20, createdAt: new Date().toISOString() }
     ];
 
     const demoDays = [

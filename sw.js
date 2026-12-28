@@ -1,4 +1,4 @@
-const CACHE_NAME = 'paceflow-v0.9';
+const CACHE_NAME = 'paceflow-v1.0';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const ASSETS = [
   './js/running.js',
   './js/tasks.js',
   './js/spending.js',
+  './js/wrapped.js',
   './js/quotes.js',
   './js/profile.js',
   './js/charts.js',

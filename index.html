@@ -100,6 +100,18 @@
           </div>
         </div>
 
+        <!-- Quick Action Strip: Weekly Wrapped Flashcards + Share Bento Card -->
+        <div class="quick-share-strip">
+          <button id="openWrappedBtn" class="action-bento-btn action-wrapped" type="button">
+            <span class="action-bento-eyebrow">7-DAY FLASHCARDS</span>
+            <strong class="action-bento-title">Weekly Wrapped &rarr;</strong>
+          </button>
+          <button id="openShareCardBtn" class="action-bento-btn action-share" type="button">
+            <span class="action-bento-eyebrow">STORY PNG</span>
+            <strong class="action-bento-title">Share Bento Card</strong>
+          </button>
+        </div>
+
         <!-- Reference-Style Asymmetric Bento Stats Grid (White Cards + Color Corner Blocks) -->
         <div class="bento-stats">
           <div class="bento-card bento-tall">
@@ -903,6 +915,46 @@
           </form>
         </div>
 
+        <!-- Milestones, Badges & Custom Challenges -->
+        <div class="card">
+          <div class="card-header">
+            <div class="module-title-row">
+              <h2>Milestones &amp; Badges</h2>
+              <span id="badgesUnlockedChip" class="pct-pill">0 / 6</span>
+            </div>
+            <button id="toggleChallengeFormBtn" class="chip-btn" type="button">+ New Challenge</button>
+          </div>
+
+          <form id="challengeForm" class="run-form hidden" style="margin-bottom: 16px;">
+            <div class="field">
+              <label for="challengeTitleInput">Challenge Name</label>
+              <input id="challengeTitleInput" type="text" maxlength="60" placeholder="e.g. Run 50 km this month, 5 straight 100% task days..." autocomplete="off" required />
+            </div>
+            <div class="form-row">
+              <div class="field">
+                <label for="challengeMetricSelect">Track Metric</label>
+                <select id="challengeMetricSelect">
+                  <option value="month_dist">Monthly Run Distance (km / mi)</option>
+                  <option value="month_runs">Monthly Run Days</option>
+                  <option value="perfect_task_streak">Consecutive 100% Task Days</option>
+                  <option value="month_tasks">Tasks Completed This Month</option>
+                  <option value="month_journal">Journal Chapters This Month</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="challengeTargetInput">Target Value</label>
+                <input id="challengeTargetInput" type="number" step="1" min="1" max="1000" value="50" required />
+              </div>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn-yellow">Create Challenge</button>
+              <button type="button" id="cancelChallengeBtn" class="btn-ghost">Cancel</button>
+            </div>
+          </form>
+
+          <div id="badgesGrid" class="badges-grid"></div>
+        </div>
+
         <!-- Recent Weight Entries -->
         <div class="card">
           <div class="card-header">
@@ -1045,6 +1097,52 @@
 
         <div class="setting-group">
           <button id="resetAllBtn" class="btn-danger-ghost" type="button">Delete All Local Data</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Weekly Wrapped Interactive Flashcards Modal (Spotify Wrapped Style) -->
+  <div id="wrappedModal" class="modal wrapped-modal hidden" role="dialog" aria-modal="true" aria-label="Weekly Wrapped Flashcards">
+    <div class="modal-backdrop" id="wrappedBackdrop"></div>
+    <div class="wrapped-shell">
+      <div class="wrapped-top-bar">
+        <div id="wrappedProgressBars" class="wrapped-progress-bars"></div>
+        <div class="wrapped-header-row">
+          <span id="wrappedSlideCounter" class="wrapped-counter">1 / 6</span>
+          <button id="closeWrappedBtn" class="wrapped-close-btn" type="button" aria-label="Close Wrapped">&times;</button>
+        </div>
+      </div>
+
+      <div id="wrappedStage" class="wrapped-stage" title="Tap to go to next flashcard"></div>
+
+      <div class="wrapped-controls">
+        <button id="wrappedPrevBtn" class="btn-ghost wrapped-nav-btn" type="button">&larr; Back</button>
+        <button id="wrappedShareBtn" class="btn-yellow wrapped-share-btn" type="button">Share PNG</button>
+        <button id="wrappedNextBtn" class="btn-black wrapped-nav-btn" type="button">Next &rarr;</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shareable Bento Card PNG Modal -->
+  <div id="shareCardModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="shareCardTitle">
+    <div class="modal-backdrop" id="shareCardBackdrop"></div>
+    <div class="modal-panel share-card-panel">
+      <div class="modal-header">
+        <h2 id="shareCardTitle">Share Bento Card</h2>
+        <button id="closeShareCardBtn" class="icon-btn-sm" type="button" aria-label="Close share card">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="share-mode-tabs">
+          <button id="shareModeDailyBtn" class="share-mode-btn active" data-share-mode="daily" type="button">Daily Card</button>
+          <button id="shareModeWeeklyBtn" class="share-mode-btn" data-share-mode="weekly" type="button">Weekly Wrapped Card</button>
+        </div>
+        <div class="share-preview-frame">
+          <img id="shareCardPreviewImg" alt="PaceFlow shareable bento card preview" />
+        </div>
+        <div class="share-card-actions">
+          <button id="nativeShareCardBtn" class="btn-yellow" type="button">Share to WhatsApp / IG</button>
+          <button id="downloadShareCardBtn" class="btn-black" type="button">Download PNG</button>
         </div>
       </div>
     </div>

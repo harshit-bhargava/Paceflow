@@ -2339,6 +2339,481 @@ html, body {
   color: var(--text);
 }
 
+/* ==========================================
+   QUICK SHARE & WRAPPED ACTION STRIP
+   ========================================== */
+
+.quick-share-strip {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.action-bento-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  border: var(--border-w) solid var(--border-color);
+  box-shadow: var(--lip);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.action-bento-btn:active {
+  transform: translateY(2px);
+  box-shadow: var(--lip-sm);
+}
+
+.action-wrapped {
+  background: var(--yellow);
+  color: #0E0E10;
+}
+
+.action-share {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.action-bento-eyebrow {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  opacity: 0.72;
+}
+
+.action-bento-title {
+  font-size: 0.96rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+
+/* ==========================================
+   MILESTONES, BADGES & CUSTOM CHALLENGES
+   ========================================== */
+
+.badges-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@media (min-width: 520px) {
+  .badges-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.badge-card {
+  position: relative;
+  border: var(--border-w) solid var(--border-color);
+  border-radius: 14px;
+  padding: 13px 14px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.12s ease;
+}
+
+.badge-card.is-unlocked {
+  background: var(--yellow-soft);
+  box-shadow: var(--lip-sm);
+}
+
+.badge-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.badge-tag-pill {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-color);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.badge-card.is-unlocked .badge-tag-pill {
+  background: var(--yellow);
+  color: #0E0E10;
+}
+
+.badge-status-stamp {
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-color);
+  background: var(--lime);
+  color: #0E0E10;
+}
+
+.badge-title {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.badge-desc {
+  font-size: 0.76rem;
+  color: var(--muted);
+  margin: 0;
+}
+
+.badge-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* ==========================================
+   SPOTIFY-STYLE WEEKLY WRAPPED FLASHCARDS
+   ========================================== */
+
+.wrapped-modal {
+  z-index: 1200;
+}
+
+.wrapped-shell {
+  position: relative;
+  z-index: 2;
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100vh - 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wrapped-top-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wrapped-progress-bars {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+
+.wrapped-seg {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  overflow: hidden;
+  border: 1px solid rgba(14, 14, 16, 0.45);
+}
+
+.wrapped-seg-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--yellow);
+  transition: width 0.28s ease;
+}
+
+.wrapped-seg.is-done .wrapped-seg-fill,
+.wrapped-seg.is-active .wrapped-seg-fill {
+  width: 100%;
+}
+
+.wrapped-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wrapped-counter {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #FFFFFF;
+  background: #0E0E10;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 2px solid var(--yellow);
+}
+
+.wrapped-close-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 2px solid #0E0E10;
+  background: #FFFFFF;
+  color: #0E0E10;
+  font-size: 1.3rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wrapped-stage {
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@keyframes flashcardPop {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.wrapped-card {
+  min-height: 460px;
+  max-height: 68vh;
+  overflow-y: auto;
+  border-radius: 22px;
+  border: 3px solid #0E0E10;
+  box-shadow: 0 7px 0 #0E0E10;
+  padding: 24px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  animation: flashcardPop 0.24s ease-out;
+}
+
+.wrapped-theme-yellow {
+  background: #F4D849;
+  color: #0E0E10;
+}
+
+.wrapped-theme-blue {
+  background: #6FA8FF;
+  color: #0E0E10;
+}
+
+.wrapped-theme-lime {
+  background: #9AE66E;
+  color: #0E0E10;
+}
+
+.wrapped-theme-coral {
+  background: #FF8A96;
+  color: #0E0E10;
+}
+
+.wrapped-theme-dark {
+  background: #141417;
+  color: #FFFFFF;
+}
+
+.wrapped-theme-paper {
+  background: #F8F8F6;
+  color: #0E0E10;
+}
+
+.wrapped-pill {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 2px solid #0E0E10;
+  background: #0E0E10;
+  color: #F4D849;
+}
+
+.wrapped-theme-dark .wrapped-pill {
+  background: #F4D849;
+  color: #0E0E10;
+  border-color: #F4D849;
+}
+
+.wrapped-headline {
+  font-size: 1.75rem;
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  margin: 0;
+}
+
+.wrapped-mega-num {
+  font-size: 3.35rem;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  margin: 6px 0;
+}
+
+.wrapped-sub {
+  font-size: 0.92rem;
+  font-weight: 600;
+  opacity: 0.86;
+  margin: 0;
+}
+
+.wrapped-mini-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.wrapped-mini-box {
+  background: #FFFFFF;
+  color: #0E0E10;
+  border: 2px solid #0E0E10;
+  border-radius: 13px;
+  padding: 11px 12px;
+  box-shadow: 0 3px 0 #0E0E10;
+}
+
+.wrapped-mini-label {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #6B6A64;
+}
+
+.wrapped-mini-val {
+  display: block;
+  font-size: 1.15rem;
+  font-weight: 900;
+  margin-top: 2px;
+}
+
+.wrapped-chapters-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wrapped-chapter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  border-radius: 10px;
+  padding: 8px 11px;
+  font-size: 0.84rem;
+}
+
+.wrapped-chapter-day {
+  font-weight: 900;
+  color: #F4D849;
+  min-width: 38px;
+}
+
+.wrapped-chapter-name {
+  flex: 1;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wrapped-chapter-mood {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #9AE66E;
+  color: #0E0E10;
+}
+
+.wrapped-tap-hint {
+  font-size: 0.76rem;
+  font-weight: 800;
+  opacity: 0.72;
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+
+.wrapped-controls {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  gap: 8px;
+}
+
+.wrapped-nav-btn,
+.wrapped-share-btn {
+  padding: 11px 10px;
+  font-size: 0.84rem;
+}
+
+/* ==========================================
+   SHAREABLE BENTO CARD PNG MODAL
+   ========================================== */
+
+.share-card-panel {
+  max-width: 440px;
+}
+
+.share-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.share-mode-btn {
+  border: var(--border-w) solid var(--border-color);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 9px 10px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.share-mode-btn.active {
+  background: var(--yellow);
+  color: #0E0E10;
+  box-shadow: var(--lip-sm);
+}
+
+.share-preview-frame {
+  border: var(--border-w) solid var(--border-color);
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--surface-2);
+  display: flex;
+  justify-content: center;
+  margin-bottom: 14px;
+  max-height: 54vh;
+}
+
+.share-preview-frame img {
+  display: block;
+  max-height: 54vh;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.share-card-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
 .hidden {
   display: none !important;
 }
