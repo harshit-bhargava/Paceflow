@@ -1,4 +1,4 @@
-const CACHE_NAME = 'paceflow-v1.0';
+const CACHE_NAME = 'paceflow-v1.1';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,8 @@ const ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './js/store.js',
+  './js/firebase-config.js',
+  './js/cloud.js',
   './js/running.js',
   './js/tasks.js',
   './js/spending.js',

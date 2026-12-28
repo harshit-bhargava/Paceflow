@@ -51,6 +51,12 @@ import {
   renderBentoCardToDataURL
 } from './wrapped.js';
 import {
+  cloudSync,
+  getCloudStatus,
+  resolveFirebaseConfig,
+  subscribeCloudStatus
+} from './cloud.js';
+import {
   renderDistanceChart,
   renderSpendChart,
   renderSpeedChart,
@@ -69,6 +75,7 @@ let isEditingProfile = false;
 let isEditingJournal = false;
 let selectedJournalMood = '';
 let journalSearchQuery = '';
+let draftJournalPhoto = '';
 let spendNecessary = true;
 let selectedSpendFeeling = 'Worth It';
 let wrappedSlideIdx = 0;
@@ -505,11 +512,67 @@ function renderTodayJournalPreview() {
   }
 
   const title = journal.dayName || 'Untitled Day';
-  const snippet = journal.content || 'Day named — tap Open Diary to write what happened.';
+  const snippet = journal.content || (journal.photoDataUrl ? 'Photo of the Day attached.' : 'Day named — tap Open Diary to write what happened.');
   body.innerHTML = `
-    <div class="journal-preview-title">${escapeHtml(title)}</div>
-    <p class="journal-preview-snippet">${escapeHtml(snippet)}</p>
+    <div class="journal-preview-flex">
+      ${
+        journal.photoDataUrl
+          ? `<img class="journal-preview-thumb" src="${journal.photoDataUrl}" alt="Photo of the Day" />`
+          : ''
+      }
+      <div class="journal-preview-text">
+        <div class="journal-preview-title">${escapeHtml(title)}</div>
+        <p class="journal-preview-snippet">${escapeHtml(snippet)}</p>
+      </div>
+    </div>
   `;
+}
+
+function compressPhotoFile(file, maxEdge = 900, quality = 0.72) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => {
+        let w = img.width;
+        let h = img.height;
+        if (w > maxEdge || h > maxEdge) {
+          if (w >= h) {
+            h = Math.round((h * maxEdge) / w);
+            w = maxEdge;
+          } else {
+            w = Math.round((w * maxEdge) / h);
+            h = maxEdge;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function syncJournalPhotoPreviewUI() {
+  const wrap = el('journalPhotoPreviewWrap');
+  const img = el('journalPhotoPreviewImg');
+  const label = el('journalPhotoPickerLabel');
+  if (draftJournalPhoto) {
+    img.src = draftJournalPhoto;
+    wrap.classList.remove('hidden');
+    label.textContent = 'Replace Photo of the Day';
+  } else {
+    img.removeAttribute('src');
+    wrap.classList.add('hidden');
+    label.textContent = '+ Attach 1 Photo for This Day (auto-compressed)';
+  }
 }
 
 function getFeelingTone(feeling) {
@@ -735,6 +798,15 @@ function renderJournalView() {
   el('editJournalBtn').classList.toggle('hidden', showForm);
 
   if (!showForm && journal) {
+    const photoWrap = el('journalReadPhotoWrap');
+    const photoImg = el('journalReadPhotoImg');
+    if (journal.photoDataUrl) {
+      photoImg.src = journal.photoDataUrl;
+      photoWrap.classList.remove('hidden');
+    } else {
+      photoImg.removeAttribute('src');
+      photoWrap.classList.add('hidden');
+    }
     const readMood = el('journalReadMood');
     if (journal.mood) {
       readMood.textContent = journal.mood;
@@ -745,12 +817,14 @@ function renderJournalView() {
     const words = countWords(journal.content);
     el('journalReadWords').textContent = `${words} ${words === 1 ? 'word' : 'words'}`;
     el('journalReadDayName').textContent = journal.dayName || 'Untitled Day';
-    el('journalReadContent').textContent = journal.content || 'No diary notes written yet.';
+    el('journalReadContent').textContent = journal.content || (journal.photoDataUrl ? '' : 'No diary notes written yet.');
   } else {
     el('journalDayNameInput').value = journal?.dayName || '';
     el('journalContentInput').value = journal?.content || '';
     selectedJournalMood = journal?.mood || '';
+    draftJournalPhoto = journal?.photoDataUrl || '';
     syncMoodPillsUI();
+    syncJournalPhotoPreviewUI();
     updateJournalWordCount();
     el('cancelJournalBtn').classList.toggle('hidden', !journal);
     el('clearJournalBtn').classList.toggle('hidden', !journal);
@@ -789,14 +863,22 @@ function renderJournalArchive(allEntries = getAllJournalEntries()) {
       const title = entry.dayName || 'Untitled Day';
       const preview = (entry.content || '').slice(0, 110) + ((entry.content || '').length > 110 ? '...' : '');
       return `
-        <div class="history-item" data-journal-date="${entry.dateKey}">
-          <div class="history-main">
-            <span class="history-date">${escapeHtml(title)}</span>
-            <span class="history-metrics">${dateStr}</span>
-            ${preview ? `<span class="history-notes">${escapeHtml(preview)}</span>` : ''}
-          </div>
-          <div class="history-badges">
-            ${entry.mood ? `<span class="history-badge badge-journal">${escapeHtml(entry.mood)}</span>` : ''}
+        <div class="history-item ${entry.photoDataUrl ? 'journal-memory-card' : ''}" data-journal-date="${entry.dateKey}">
+          ${
+            entry.photoDataUrl
+              ? `<div class="journal-archive-photo-wrap"><img class="journal-archive-photo" src="${entry.photoDataUrl}" alt="${escapeHtml(title)}" loading="lazy" /></div>`
+              : ''
+          }
+          <div class="journal-archive-row">
+            <div class="history-main">
+              <span class="history-date">${escapeHtml(title)}</span>
+              <span class="history-metrics">${dateStr}</span>
+              ${preview ? `<span class="history-notes">${escapeHtml(preview)}</span>` : ''}
+            </div>
+            <div class="history-badges">
+              ${entry.mood ? `<span class="history-badge badge-journal">${escapeHtml(entry.mood)}</span>` : ''}
+              ${entry.photoDataUrl ? `<span class="history-badge badge-photo">Photo</span>` : ''}
+            </div>
           </div>
         </div>
       `;
@@ -1631,19 +1713,38 @@ function bindEvents() {
 
   el('journalContentInput').addEventListener('input', updateJournalWordCount);
 
+  el('journalPhotoInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      draftJournalPhoto = await compressPhotoFile(file, 900, 0.72);
+      syncJournalPhotoPreviewUI();
+      showToast('Photo attached & compressed!');
+    } catch (err) {
+      showToast(err.message || 'Could not load photo.');
+    }
+    e.target.value = '';
+  });
+
+  el('removeJournalPhotoBtn').addEventListener('click', () => {
+    draftJournalPhoto = '';
+    syncJournalPhotoPreviewUI();
+  });
+
   el('journalForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const dayName = el('journalDayNameInput').value.trim();
     const content = el('journalContentInput').value.trim();
-    if (!dayName && !content && !selectedJournalMood) {
-      showToast('Give your day a name or write something first.');
+    if (!dayName && !content && !selectedJournalMood && !draftJournalPhoto) {
+      showToast('Add a day name, note, mood, or photo first.');
       return;
     }
     isEditingJournal = false;
     store.setJournal(selectedDateKey, {
       dayName,
       mood: selectedJournalMood,
-      content
+      content,
+      photoDataUrl: draftJournalPhoto
     });
     showToast('Journal entry saved!');
   });
@@ -2161,6 +2262,155 @@ function bindEvents() {
   });
 }
 
+function renderCloudStatusUI(st = getCloudStatus()) {
+  const dot = el('cloudStatusDot');
+  dot.className = `cloud-status-dot is-${st.state}`;
+
+  const badge = el('cloudModalBadge');
+  const sub = el('cloudModalSub');
+  const errBox = el('cloudErrorBox');
+  const signedInView = el('cloudSignedInView');
+  const authView = el('cloudAuthView');
+  const cfgForm = el('firebaseConfigForm');
+
+  if (st.error) {
+    errBox.textContent = st.error;
+    errBox.classList.remove('hidden');
+  } else {
+    errBox.classList.add('hidden');
+  }
+
+  if (!st.configured) {
+    badge.textContent = 'LOCAL ONLY';
+    sub.textContent = 'Paste a Firebase Web Config below to enable real-time sync';
+    signedInView.classList.add('hidden');
+    authView.classList.add('hidden');
+    cfgForm.classList.remove('hidden');
+  } else if (st.user) {
+    badge.textContent = st.state === 'syncing' ? 'SYNCING...' : st.state === 'error' ? 'SYNC ERROR' : 'CLOUD SYNCED';
+    sub.textContent = 'Your laptop & phone stay synced automatically';
+    el('cloudUserEmail').textContent = st.user.email || st.user.displayName;
+    el('cloudLastSynced').textContent = st.lastSyncedAt
+      ? new Date(st.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : 'Connected';
+    signedInView.classList.remove('hidden');
+    authView.classList.add('hidden');
+  } else {
+    badge.textContent = st.state === 'connecting' ? 'CONNECTING...' : 'SIGN IN READY';
+    sub.textContent = 'Sign in with Google or Email to sync across devices';
+    signedInView.classList.add('hidden');
+    authView.classList.remove('hidden');
+  }
+}
+
+function bindCloudEvents() {
+  const openCloud = () => {
+    const cfg = store.getSettings().firebaseConfig;
+    if (cfg) {
+      el('firebaseConfigInput').value = JSON.stringify(cfg, null, 2);
+    }
+    renderCloudStatusUI();
+    el('cloudModal').classList.remove('hidden');
+  };
+  const closeCloud = () => el('cloudModal').classList.add('hidden');
+
+  el('cloudSyncBtn').addEventListener('click', openCloud);
+  el('closeCloudBtn').addEventListener('click', closeCloud);
+  el('cloudBackdrop').addEventListener('click', closeCloud);
+
+  el('toggleCloudConfigBtn').addEventListener('click', () => {
+    el('firebaseConfigForm').classList.toggle('hidden');
+  });
+
+  el('firebaseConfigForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const raw = el('firebaseConfigInput').value.trim();
+    if (!raw) {
+      showToast('Paste your Firebase config JSON first.');
+      return;
+    }
+    try {
+      // Allow both strict JSON and JS object snippet copied from Firebase Console
+      const normalized = raw
+        .replace(/const\s+firebaseConfig\s*=\s*/i, '')
+        .replace(/;\s*$/, '')
+        .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
+        .replace(/'/g, '"');
+      const parsed = JSON.parse(normalized);
+      if (!parsed.apiKey || !parsed.projectId) {
+        throw new Error('Config must include apiKey and projectId.');
+      }
+      store.updateSettings({ firebaseConfig: parsed });
+      el('firebaseConfigForm').classList.add('hidden');
+      const ok = await cloudSync.init(parsed);
+      if (ok) showToast('Firebase connected! You can now sign in.');
+    } catch (err) {
+      showToast(err.message || 'Invalid Firebase config JSON.');
+    }
+  });
+
+  el('clearFirebaseConfigBtn').addEventListener('click', async () => {
+    await cloudSync.signOutUser();
+    store.updateSettings({ firebaseConfig: null });
+    el('firebaseConfigInput').value = '';
+    await cloudSync.init(null);
+    showToast('Disconnected from Firebase (local mode active).');
+  });
+
+  el('cloudGoogleBtn').addEventListener('click', async () => {
+    try {
+      await cloudSync.signInWithGoogle();
+      showToast('Signed in with Google!');
+    } catch (err) {
+      showToast(err?.message || 'Google sign-in failed.');
+    }
+  });
+
+  el('cloudEmailForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = el('cloudEmailInput').value.trim();
+    const pass = el('cloudPasswordInput').value;
+    try {
+      await cloudSync.signInWithEmail(email, pass);
+      el('cloudPasswordInput').value = '';
+      showToast('Signed in!');
+    } catch (err) {
+      showToast(err?.message || 'Sign-in failed. Check email & password.');
+    }
+  });
+
+  el('cloudEmailSignUpBtn').addEventListener('click', async () => {
+    const email = el('cloudEmailInput').value.trim();
+    const pass = el('cloudPasswordInput').value;
+    if (!email || pass.length < 6) {
+      showToast('Enter a valid email and 6+ character password.');
+      return;
+    }
+    try {
+      await cloudSync.signUpWithEmail(email, pass);
+      el('cloudPasswordInput').value = '';
+      showToast('Account created & synced!');
+    } catch (err) {
+      showToast(err?.message || 'Could not create account.');
+    }
+  });
+
+  el('cloudPushNowBtn').addEventListener('click', async () => {
+    const ok = await cloudSync.pushNow();
+    showToast(ok ? 'Pushed latest data to cloud!' : 'Push failed.');
+  });
+
+  el('cloudPullNowBtn').addEventListener('click', async () => {
+    const ok = await cloudSync.pullNow();
+    showToast(ok ? 'Pulled latest cloud data!' : 'No cloud backup found yet.');
+  });
+
+  el('cloudSignOutBtn').addEventListener('click', async () => {
+    await cloudSync.signOutUser();
+    showToast('Signed out.');
+  });
+}
+
 function init() {
   const settings = store.getSettings();
   applyTheme(settings.theme);
@@ -2168,6 +2418,16 @@ function init() {
 
   store.syncRecurringForDate(selectedDateKey);
   bindEvents();
+  bindCloudEvents();
+
+  // Attach real-time Firebase Cloud Sync manager
+  cloudSync.attachStore(store);
+  store.onCloudPush = () => cloudSync.schedulePush();
+  subscribeCloudStatus(renderCloudStatusUI);
+  const initialFbCfg = resolveFirebaseConfig(settings.firebaseConfig);
+  if (initialFbCfg) {
+    cloudSync.init(initialFbCfg);
+  }
 
   store.subscribe(() => {
     const s = store.getSettings();

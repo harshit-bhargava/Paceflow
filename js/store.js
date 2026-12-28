@@ -38,7 +38,8 @@ function makeId(prefix = 'id') {
 
 export function getDefaultState() {
   return {
-    version: 3,
+    version: 4,
+    lastModifiedAt: null,
     profile: {
       name: '',
       dob: '',
@@ -67,6 +68,7 @@ class Store {
   constructor() {
     this.state = this.load();
     this.listeners = new Set();
+    this.onCloudPush = null;
     this.syncStatus = this.state.settings.firebaseConfig ? 'configured' : 'local';
   }
 
@@ -96,6 +98,7 @@ class Store {
   }
 
   save() {
+    this.state.lastModifiedAt = new Date().toISOString();
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
     } catch (err) {
@@ -103,6 +106,33 @@ class Store {
     }
     this.emit();
     this.queueCloudSync();
+  }
+
+  applyRemoteState(remoteState) {
+    if (!remoteState || typeof remoteState !== 'object') return;
+    const localFbCfg = this.state.settings?.firebaseConfig || null;
+    this.state = {
+      ...getDefaultState(),
+      ...remoteState,
+      profile: {
+        ...getDefaultState().profile,
+        ...(remoteState.profile || {})
+      },
+      settings: {
+        ...getDefaultState().settings,
+        ...(remoteState.settings || {}),
+        firebaseConfig: localFbCfg || remoteState.settings?.firebaseConfig || null
+      },
+      recurringTasks: Array.isArray(remoteState.recurringTasks) ? remoteState.recurringTasks : [],
+      challenges: Array.isArray(remoteState.challenges) ? remoteState.challenges : [],
+      logs: remoteState.logs || {}
+    };
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+    } catch (err) {
+      console.error('Failed to persist remote state:', err);
+    }
+    this.emit();
   }
 
   subscribe(fn) {
@@ -194,12 +224,13 @@ class Store {
     return this.state.logs[dateKey]?.journal || null;
   }
 
-  setJournal(dateKey, { dayName = '', mood = '', content = '' }) {
+  setJournal(dateKey, { dayName = '', mood = '', content = '', photoDataUrl = '' }) {
     const cleanName = String(dayName || '').trim();
     const cleanMood = String(mood || '').trim();
     const cleanContent = String(content || '').trim();
+    const cleanPhoto = typeof photoDataUrl === 'string' && photoDataUrl.startsWith('data:image/') ? photoDataUrl : '';
 
-    if (!cleanName && !cleanMood && !cleanContent) {
+    if (!cleanName && !cleanMood && !cleanContent && !cleanPhoto) {
       this.clearJournal(dateKey);
       return;
     }
@@ -211,6 +242,7 @@ class Store {
       dayName: cleanName,
       mood: cleanMood,
       content: cleanContent,
+      photoDataUrl: cleanPhoto,
       updatedAt: new Date().toISOString()
     };
     this.save();
@@ -611,7 +643,9 @@ class Store {
   }
 
   queueCloudSync() {
-    if (!this.state.settings.firebaseConfig) return;
+    if (typeof this.onCloudPush === 'function') {
+      this.onCloudPush();
+    }
   }
 }
 

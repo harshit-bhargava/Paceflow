@@ -2814,6 +2814,174 @@ html, body {
   gap: 8px;
 }
 
+/* ==========================================
+   CLOUD SYNC (FIREBASE) & PHOTO OF THE DAY
+   ========================================== */
+
+.cloud-icon-btn {
+  position: relative;
+}
+
+.cloud-status-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1.5px solid #0E0E10;
+  background: var(--muted);
+}
+
+.cloud-status-dot.is-synced {
+  background: var(--lime);
+}
+
+.cloud-status-dot.is-syncing,
+.cloud-status-dot.is-connecting {
+  background: var(--yellow);
+}
+
+.cloud-status-dot.is-error {
+  background: var(--red);
+}
+
+.cloud-status-dot.is-signed_out {
+  background: var(--blue);
+}
+
+.cloud-status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.cloud-google-btn {
+  width: 100%;
+  justify-content: center;
+  padding: 12px 14px;
+  font-size: 0.92rem;
+}
+
+.cloud-or-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.cloud-or-divider::before,
+.cloud-or-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--divider);
+}
+
+/* Journal Photo of the Day */
+.photo-upload-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 13px 14px;
+  border: 2px dashed var(--border-color);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  transition: background 0.12s ease;
+}
+
+.photo-upload-box:hover {
+  background: var(--yellow-soft);
+}
+
+.journal-photo-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.journal-photo-preview img,
+.journal-read-photo-wrap img {
+  width: 100%;
+  max-height: 300px;
+  object-fit: cover;
+  border-radius: 14px;
+  border: var(--border-w) solid var(--border-color);
+  box-shadow: var(--lip-sm);
+  display: block;
+}
+
+.journal-read-photo-wrap {
+  margin-bottom: 12px;
+}
+
+.journal-preview-flex {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.journal-preview-thumb {
+  width: 68px;
+  height: 68px;
+  border-radius: 11px;
+  object-fit: cover;
+  border: var(--border-w) solid var(--border-color);
+  flex-shrink: 0;
+}
+
+.journal-preview-text {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Past Chapters Visual Memory Feed */
+.journal-memory-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.journal-archive-photo-wrap {
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  border: var(--border-w) solid var(--border-color);
+}
+
+.journal-archive-photo {
+  width: 100%;
+  max-height: 210px;
+  object-fit: cover;
+  display: block;
+}
+
+.journal-archive-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.badge-photo {
+  background: var(--blue);
+  color: #0E0E10;
+}
+
 .hidden {
   display: none !important;
 }

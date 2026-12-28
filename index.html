@@ -44,6 +44,12 @@
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
           </svg>
         </button>
+        <button id="cloudSyncBtn" class="icon-btn cloud-icon-btn" type="button" aria-label="Cloud Sync" title="Cloud Sync &amp; Account">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
+          </svg>
+          <span id="cloudStatusDot" class="cloud-status-dot is-local" aria-hidden="true"></span>
+        </button>
         <button id="settingsBtn" class="icon-btn" type="button" aria-label="Settings" title="Settings &amp; backup">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"></circle>
@@ -611,6 +617,9 @@
 
           <!-- Read-Only Saved Entry View -->
           <div id="journalReadView" class="journal-read-view hidden">
+            <div id="journalReadPhotoWrap" class="journal-read-photo-wrap hidden">
+              <img id="journalReadPhotoImg" alt="Photo of the Day" />
+            </div>
             <div class="journal-read-meta">
               <span id="journalReadMood" class="mood-mini-pill hidden"></span>
               <span id="journalReadWords" class="see-all-label"></span>
@@ -648,6 +657,18 @@
                 <span id="journalWordCount" class="see-all-label">0 words</span>
               </div>
               <textarea id="journalContentInput" class="journal-textarea" rows="7" placeholder="Write freely about your day — wins, thoughts, moments worth remembering, lessons..."></textarea>
+            </div>
+
+            <div class="field">
+              <label>Photo of the Day (optional)</label>
+              <div id="journalPhotoPreviewWrap" class="journal-photo-preview hidden">
+                <img id="journalPhotoPreviewImg" alt="Selected photo preview" />
+                <button type="button" id="removeJournalPhotoBtn" class="btn-danger-ghost btn-sm">Remove Photo</button>
+              </div>
+              <label class="photo-upload-box" for="journalPhotoInput">
+                <span id="journalPhotoPickerLabel">+ Attach 1 Photo for This Day (auto-compressed)</span>
+                <input id="journalPhotoInput" type="file" accept="image/*" hidden />
+              </label>
             </div>
 
             <div class="form-actions">
@@ -1143,6 +1164,84 @@
         <div class="share-card-actions">
           <button id="nativeShareCardBtn" class="btn-yellow" type="button">Share to WhatsApp / IG</button>
           <button id="downloadShareCardBtn" class="btn-black" type="button">Download PNG</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cloud Sync & Account Modal (Firebase Auth + Real-Time Firestore) -->
+  <div id="cloudModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cloudModalTitle">
+    <div class="modal-backdrop" id="cloudBackdrop"></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="cloudModalTitle">Cloud Sync &amp; Account</h2>
+        <button id="closeCloudBtn" class="icon-btn-sm" type="button" aria-label="Close cloud sync">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="cloud-status-banner">
+          <span id="cloudModalBadge" class="pct-pill">LOCAL ONLY</span>
+          <span id="cloudModalSub" class="see-all-label">Sign in to sync laptop &amp; phone in real time</span>
+        </div>
+        <p id="cloudErrorBox" class="status-message missed hidden"></p>
+
+        <!-- Signed-In View -->
+        <div id="cloudSignedInView" class="hidden">
+          <div class="details-list" style="margin-bottom: 14px;">
+            <div class="detail-row">
+              <span class="detail-key">Signed in as</span>
+              <strong class="detail-val" id="cloudUserEmail">&mdash;</strong>
+            </div>
+            <div class="detail-row">
+              <span class="detail-key">Last synced</span>
+              <strong class="detail-val" id="cloudLastSynced">Just now</strong>
+            </div>
+          </div>
+          <div class="setting-actions">
+            <button id="cloudPushNowBtn" class="btn-yellow" type="button">Push to Cloud</button>
+            <button id="cloudPullNowBtn" class="btn-ghost" type="button">Pull from Cloud</button>
+            <button id="cloudSignOutBtn" class="btn-danger-ghost" type="button">Sign Out</button>
+          </div>
+        </div>
+
+        <!-- Sign-In / Sign-Up View (when Firebase is configured) -->
+        <div id="cloudAuthView" class="hidden">
+          <button id="cloudGoogleBtn" class="btn-yellow cloud-google-btn" type="button">Continue with Google</button>
+          <div class="cloud-or-divider"><span>or use Email &amp; Password</span></div>
+          <form id="cloudEmailForm" class="run-form">
+            <div class="field">
+              <label for="cloudEmailInput">Email</label>
+              <input id="cloudEmailInput" type="email" placeholder="you@example.com" autocomplete="email" required />
+            </div>
+            <div class="field">
+              <label for="cloudPasswordInput">Password</label>
+              <input id="cloudPasswordInput" type="password" minlength="6" placeholder="At least 6 characters" autocomplete="current-password" required />
+            </div>
+            <div class="form-actions">
+              <button type="submit" id="cloudEmailSignInBtn" class="btn-black">Sign In</button>
+              <button type="button" id="cloudEmailSignUpBtn" class="btn-ghost">Create Account</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="setting-divider"></div>
+
+        <!-- Firebase Project Config Setup -->
+        <div id="cloudConfigSection" class="setting-group">
+          <div class="card-header" style="margin-bottom: 8px;">
+            <h3>Firebase Setup</h3>
+            <button id="toggleCloudConfigBtn" class="chip-btn" type="button">Edit Config</button>
+          </div>
+          <p class="setting-help" id="cloudConfigHelp">Paste your Firebase Web App JSON config below (or add it to <code>js/firebase-config.js</code> so all friends get 1-tap login automatically).</p>
+          <form id="firebaseConfigForm" class="run-form hidden">
+            <div class="field">
+              <label for="firebaseConfigInput">Firebase Config JSON</label>
+              <textarea id="firebaseConfigInput" rows="5" placeholder='{"apiKey": "...", "authDomain": "...", "projectId": "...", "appId": "..."}'></textarea>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn-black">Save &amp; Connect</button>
+              <button type="button" id="clearFirebaseConfigBtn" class="btn-danger-ghost">Disconnect</button>
+            </div>
+          </form>
         </div>
       </div>
     </div>
